@@ -723,7 +723,7 @@ export function ScanDialog({
                     >
                       <option value="">{t('Device default')}</option>
                       {sources.sources.map((s) => (
-                        <option key={t(s.name)} value={t(s.name)}>
+                        <option key={s.name} value={s.name}>
                           {t(s.name)}
                         </option>
                       ))}
