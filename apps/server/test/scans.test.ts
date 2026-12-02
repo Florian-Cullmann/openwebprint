@@ -9,6 +9,7 @@ import type { Device, Job, ScanOptions } from '@openwebprint/shared';
 import { DemoProvider } from '../src/providers/demo.js';
 import { publicJob, storedScanPages } from '../src/store.js';
 import { fixture } from './helpers.js';
+import { imagePixels } from './pdf-images.js';
 import * as documents from '../src/documents.js';
 import { AppError } from '../src/errors.js';
 let f: Awaited<ReturnType<typeof fixture>> | undefined;
@@ -621,7 +622,7 @@ it('crops original pixels before every rotation, persists edits on restart, and 
     const image = images.lookup(images.keys()[0]) as PDFRawStream;
     expect(image.dict.lookup(PDFName.of('Width'), PDFNumber).asNumber()).toBe(crop.width);
     expect(image.dict.lookup(PDFName.of('Height'), PDFNumber).asNumber()).toBe(crop.height);
-    expect(inflateSync(image.contents)).toEqual(expectedPixels);
+    expect(await imagePixels(image)).toEqual(expectedPixels);
     expect(await readFile(source)).toEqual(original);
   }
   const directory = f.dataDir;
