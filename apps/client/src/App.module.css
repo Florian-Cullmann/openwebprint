@@ -1706,6 +1706,46 @@
 .scanDuplex input {
   width: auto;
 }
+.scanMargins {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.scanMarginEditor {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.scanMarginEditor legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.scanMarginInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 560px) {
+  .scanMarginInputs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.scanMarginInputs label {
+  min-width: 0;
+}
+.scanMarginActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 
 .scanDialog {
   width: min(1120px, calc(100vw - 32px));

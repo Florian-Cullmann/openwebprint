@@ -66,6 +66,13 @@ export const publicMessages = {
     'Scanner paper sources are unavailable. Retry discovery or use the device default.',
   batch_scanning_requires_a_document_feeder: 'Batch scanning requires a document feeder.',
   the_scanner_does_not_support_the_duplex_option: 'The scanner does not support the duplex option.',
+  scan_margins_leave_no_area: 'The skipped edges leave no area to scan. Reduce them.',
+  scan_margins_area_unknown:
+    'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
+  scan_margins_measure_too_dark:
+    'The measuring scan is too dark. Leave the glass empty with the lid closed, or load one blank white sheet into the feeder, then measure again.',
+  scan_margins_measure_dark_edge:
+    'Something dark covers an edge of the measuring scan. Remove any document, close the lid and measure again.',
   could_not_remove_a_document_file_check_file_permissions:
     'Could not remove a document file. Check file permissions and try again.',
   this_document_has_expired_or_was_deleted_upload_it:

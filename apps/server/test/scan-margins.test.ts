@@ -1,0 +1,255 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import sharp from 'sharp';
+import {
+  SCAN_MARGINS_ERROR,
+  SCAN_SIZE_ERROR,
+  scanAreaWithin,
+  scanSettingsError,
+  type Device,
+  type Job,
+  type ScanMargins,
+  type ScanSources,
+} from '@openwebprint/shared';
+import { DemoProvider } from '../src/providers/demo.js';
+import { HardwareProvider } from '../src/providers/hardware.js';
+import type { AcquisitionOptions } from '../src/providers/types.js';
+import { measureFrame, measuringColor, measuringResolution } from '../src/scan-margins.js';
+import { publicJob, storedScanPages } from '../src/store.js';
+import { fixture } from './helpers.js';
+
+// Synthetic images and stubbed providers only; no physical scanner is used.
+const area = { widthMm: 215.9, heightMm: 296.926 };
+const none: ScanMargins = { top: 0, left: 0, right: 0, bottom: 0 };
+function page(paint: (x: number, y: number) => number | undefined = () => undefined) {
+  const width = 2550; // 215.9 mm at 300 dpi
+  const height = 3507; // 296.926 mm at 300 dpi
+  const pixels = new Uint8Array(width * height).fill(250);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < 60; x++) {
+      const left = paint(x, y);
+      if (left !== undefined) pixels[y * width + x] = left;
+    }
+  for (let y = 0; y < 60; y++)
+    for (let x = 0; x < width; x++) {
+      const top = paint(x, y);
+      if (top !== undefined) pixels[y * width + x] = top;
+    }
+  return { pixels, width, height };
+}
+const measure = ({ pixels, width, height }: ReturnType<typeof page>) =>
+  measureFrame(pixels, width, height, area);
+
+describe('measuring the scanner frame (synthetic images)', () => {
+  it('finds a dark left strip and a top wedge that fades out, and nothing on a clean page', () => {
+    expect(measure(page())).toEqual(none);
+    // Left: 14 dark columns, then a soft ramp; the ramp's 100 and 190 columns
+    // are still darker than 80% of the paper (200), so the strip is 16 px.
+    // Top: a wedge 12 px deep at the left, thinning to nothing at 90% width.
+    const framed = page((x, y) => {
+      if (x < 14) return 30;
+      if (x === 14) return 100;
+      if (x === 15) return 190;
+      if (x === 16) return 230;
+      return y < Math.round(12 * (1 - x / 2295)) ? 20 : undefined;
+    });
+    // 16 px / 11.81 px/mm + 0.3 mm = 1.65 -> 1.7; 12 px / 11.81 + 0.3 = 1.32 -> 1.4.
+    expect(measure(framed)).toEqual({ top: 1.4, left: 1.7, right: 0, bottom: 0 });
+  });
+  it('ignores dust on an edge', () => {
+    expect(measure(page((x, y) => (x >= 900 && x < 905 && y < 8 ? 0 : undefined)))).toEqual(none);
+  });
+  it('rejects an open lid or a dark sheet, and a document covering an edge', () => {
+    const dark = page();
+    dark.pixels.fill(40);
+    expect(() => measure(dark)).toThrow('The measuring scan is too dark.');
+    const band = page((_x, y) => (y < 59 ? 15 : undefined)); // 5 mm, then grow it past 8 mm
+    expect(measure(band).top).toBe(5.3);
+    const deep = page();
+    deep.pixels.fill(10, 0, deep.width * 120);
+    expect(() => measure(deep)).toThrow('Something dark covers an edge');
+  });
+  it('measures at 300 dpi in gray when the scanner offers it, otherwise the closest setting', () => {
+    expect(measuringResolution({ resolutions: [100, 200, 300, 600] })).toBe(300);
+    expect(measuringResolution({ resolutions: [150, 400] })).toBe(400);
+    expect(measuringResolution({ resolutions: { min: 100, max: 450, step: 100 } })).toBe(300);
+    expect(measuringResolution({ resolutions: { min: 400, max: 1200 } })).toBe(400);
+    expect(measuringResolution({})).toBe(300);
+    expect(measuringColor({ colorModes: ['Lineart', 'Gray', 'Color'] })).toBe('Gray');
+    expect(measuringColor({ colorModes: ['Lineart', 'Color'] })).toBe('Color');
+    expect(measuringColor({ colorModes: ['Color', 'Grayscale'] })).toBe('Grayscale');
+  });
+});
+
+it('counts only the area inside the skipped edges against the pixel budget', () => {
+  const capabilities = { resolutions: [1200], colorModes: ['Gray'], acquisitionArea: area };
+  const options = { resolution: 1200, color: 'Gray' };
+  expect(scanAreaWithin(area, { top: 1.4, left: 1.7, right: 0, bottom: 0 })).toEqual({
+    widthMm: 215.9 - 1.7,
+    heightMm: 296.926 - 1.4,
+  });
+  expect(scanSettingsError(capabilities, options)).toBe(SCAN_SIZE_ERROR);
+  expect(
+    scanSettingsError({ ...capabilities, acquisitionArea: { widthMm: 60, heightMm: 70 } }, options),
+  ).toBeUndefined();
+  expect(
+    scanSettingsError(
+      {
+        ...capabilities,
+        acquisitionArea: { widthMm: 15, heightMm: 70 },
+        margins: { ...none, left: 8, right: 8 },
+      },
+      options,
+    ),
+  ).toBe(SCAN_MARGINS_ERROR);
+});
+
+describe('SANE geometry (stubbed command)', () => {
+  const scanner: Device = {
+    id: randomUUID(),
+    name: 'Geometry fixture',
+    kind: 'scanner',
+    mode: 'hardware',
+    address: 'airscan:e0:Fixture',
+    target: 'airscan:e0:Fixture',
+    provider: 'sane',
+    status: 'unknown',
+    location: '',
+  };
+  const options =
+    '    --resolution 300|600dpi [300]\n    --mode Color|Gray [Color]\n' +
+    '    -x 5.4..215.9mm [215.9]\n    -y 5.4..296.926mm [296.926]\n';
+  function stub(output = options) {
+    return vi.fn(async (_tool: string, args: string[]) =>
+      args.includes('--all-options') ? output : '',
+    );
+  }
+  const geometry = (run: ReturnType<typeof stub>) =>
+    (run.mock.calls.find(([, args]) => !args.includes('--all-options'))![1] as string[]).slice(-8);
+  it('starts inside the skipped edges and shrinks the extent, and changes nothing without them', async () => {
+    let run = stub();
+    await new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
+      resolution: 300,
+      color: 'Gray',
+      margins: { top: 1.4, left: 1.7, right: 0, bottom: 0 },
+    });
+    expect(geometry(run)).toEqual(['-l', '1.7', '-t', '1.4', '-x', '214.2', '-y', '295.526']);
+    run = stub();
+    await new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
+      resolution: 300,
+      color: 'Gray',
+      margins: none,
+    });
+    expect(geometry(run).slice(-4)).toEqual(['-x', '215.9', '-y', '296.926']);
+    expect(geometry(run)).not.toContain('-l');
+  });
+  it('refuses skipped edges when the scan area is unknown', async () => {
+    const run = stub('    --resolution 300dpi [300]\n    --mode Gray [Gray]\n');
+    await expect(
+      new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
+        resolution: 300,
+        color: 'Gray',
+        margins: { ...none, top: 2 },
+      }),
+    ).rejects.toThrow('The scan area of this paper source is unknown');
+    expect(run.mock.calls.every(([, args]) => args.includes('--all-options'))).toBe(true);
+  });
+});
+
+describe('saved edges per scanner and paper source (demo provider)', () => {
+  let f: Awaited<ReturnType<typeof fixture>> | undefined;
+  afterEach(async () => {
+    await f?.close();
+    f = undefined;
+  });
+  const scanner = () => f!.store.devices('demo').find((d) => d.kind === 'scanner')!;
+  const sources = (query = '') =>
+    f!.app.inject({
+      url: `/api/devices/${scanner().id}/scan-sources${query}`,
+      headers: f!.headers,
+    });
+  const save = (payload: Record<string, unknown>) =>
+    f!.app.inject({
+      method: 'PUT',
+      url: `/api/devices/${scanner().id}/scan-margins`,
+      headers: f!.headers,
+      payload,
+    });
+  const edges = { top: 1.5, left: 2, right: 0, bottom: 0 };
+
+  it('saves edges for one source only, applies them to its scans, and clears them', async () => {
+    const provider = new DemoProvider();
+    const scan = vi.spyOn(provider, 'scan');
+    f = await fixture({ provider });
+    expect((await sources('?source=Flatbed')).json<ScanSources>().margins).toBeUndefined();
+    const saved = await save({ source: 'Flatbed', margins: edges });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json<ScanSources>().margins).toEqual(edges);
+    expect((await sources('?source=Flatbed')).json<ScanSources>().margins).toEqual(edges);
+    expect((await sources()).json<ScanSources>().margins).toBeUndefined();
+    expect((await sources('?source=ADF')).json<ScanSources>().margins).toBeUndefined();
+
+    // A request cannot choose its own edges; the saved ones are applied.
+    const response = await f.app.inject({
+      method: 'POST',
+      url: '/api/scans',
+      headers: f.headers,
+      payload: {
+        deviceId: scanner().id,
+        options: { resolution: 300, color: 'Color', source: 'Flatbed', margins: none },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(202);
+    await f.service.close();
+    expect((scan.mock.calls.at(-1)![2] as AcquisitionOptions).margins).toEqual(edges);
+    const job = publicJob(f.service.job(response.json<Job>().id));
+    const [stored] = storedScanPages(f.service.job(job.id));
+    // 2480 x 3508 at 300 dpi, minus 24 px (2 mm) left and 18 px (1.5 mm) top.
+    expect(await sharp(stored.path).metadata()).toMatchObject({ width: 2456, height: 3490 });
+    expect(job.options).not.toHaveProperty('margins');
+
+    expect((await save({ source: 'Flatbed', margins: none })).json<ScanSources>().margins).toBe(
+      undefined,
+    );
+    expect(f.store.setting(`scan-margins:demo:${scanner().id}`)).toBeUndefined();
+  });
+
+  it('validates edges and forgets them with the scanner', async () => {
+    f = await fixture();
+    expect((await save({ margins: { ...edges, left: 10.5 } })).statusCode).toBe(400);
+    expect((await save({ margins: { top: 1 } })).statusCode).toBe(400);
+    expect((await save({ margins: edges, extra: true })).statusCode).toBe(400);
+    expect((await save({ margins: edges })).statusCode).toBe(200);
+    const id = scanner().id;
+    expect(f.store.setting(`scan-margins:demo:${id}`)).toBeDefined();
+    const removed = await f.app.inject({
+      method: 'DELETE',
+      url: `/api/devices/${id}`,
+      headers: f.headers,
+    });
+    expect(removed.statusCode, removed.body).toBeLessThan(300);
+    expect(f.store.setting(`scan-margins:demo:${id}`)).toBeUndefined();
+  });
+
+  it('measures with a full-area gray scan, ignoring saved edges, without saving the result', async () => {
+    const provider = new DemoProvider();
+    const scan = vi.spyOn(provider, 'scan');
+    f = await fixture({ provider });
+    await save({ source: 'Flatbed', margins: edges });
+    const measured = await f.app.inject({
+      method: 'POST',
+      url: `/api/devices/${scanner().id}/scan-margins/measure`,
+      headers: f.headers,
+      payload: { source: 'Flatbed' },
+    });
+    expect(measured.statusCode, measured.body).toBe(200);
+    // The demo page has no frame: white paper all the way to its edges.
+    expect(measured.json()).toEqual({ margins: none });
+    expect(scan.mock.calls.at(-1)![2]).toEqual({
+      resolution: 300,
+      color: 'Gray',
+      source: 'Flatbed',
+    });
+    expect((await sources('?source=Flatbed')).json<ScanSources>().margins).toEqual(edges);
+  });
+});

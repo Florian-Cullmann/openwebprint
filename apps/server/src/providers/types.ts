@@ -4,10 +4,14 @@ import type {
   DiscoveryResult,
   JobStatus,
   PrintOptions,
+  ScanMargins,
   ScanOptions,
   ScanSources,
 } from '@openwebprint/shared';
 import type { StoredJob } from '../store.js';
+// Request options plus the edges configured for the scanner. Margins are a
+// device setting resolved by the service, never taken from a scan request.
+export type AcquisitionOptions = ScanOptions & { margins?: ScanMargins };
 export interface JobUpdate {
   status: JobStatus;
   error?: string;
@@ -23,7 +27,7 @@ export interface Provider {
   scan(
     device: Device,
     outputPath: string,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     pageLimit?: number,
     signal?: AbortSignal,
   ): Promise<void>;

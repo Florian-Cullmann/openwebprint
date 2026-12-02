@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, writeFile, readFile, unlink, rm, readdir, chmod, rename } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  unlink,
+  rm,
+  readdir,
+  chmod,
+  rename,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type {
   Device,
@@ -11,7 +22,15 @@ import type {
   ScanPage,
   Snapshot,
 } from '@openwebprint/shared';
-import { MAX_SCAN_PAGES, renameScanSchema } from '@openwebprint/shared';
+import {
+  MAX_SCAN_PAGES,
+  SCAN_MARGINS_ERROR,
+  hasScanMargins,
+  renameScanSchema,
+  scanAreaWithin,
+  type ScanMargins,
+  type ScanSources,
+} from '@openwebprint/shared';
 import { AppError, missingDevice } from './errors.js';
 import {
   Store,
@@ -21,7 +40,7 @@ import {
   type StoredJob,
   type StoredScanPage,
 } from './store.js';
-import type { Provider } from './providers/types.js';
+import type { AcquisitionOptions, Provider } from './providers/types.js';
 import { demoDevices } from './providers/demo.js';
 import {
   normalizeDocument,
@@ -32,6 +51,7 @@ import {
   validateScanImage,
 } from './documents.js';
 import { ScannerCapabilities } from './scan-capabilities.js';
+import { measureScanFrame, measuringColor, measuringResolution } from './scan-margins.js';
 import { expired, retentionPolicy } from './retention.js';
 import { ScanExports } from './scan-export.js';
 
@@ -249,6 +269,7 @@ export class Service {
       throw new AppError(409, 'This device still has active or unconfirmed jobs.');
     this.store.deleteDevice(id, this.mode);
     this.scannerCapabilities.invalidate(id);
+    this.store.deleteSetting(this.marginsKey(id));
     this.deviceCache = undefined;
   }
   private deviceState(): Promise<DeviceState> {
@@ -464,7 +485,87 @@ export class Service {
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
     if (this.activeScanners.has(deviceId))
       throw new AppError(409, 'This scanner is already in use.');
-    return this.scannerCapabilities.get(device, source, refresh);
+    const sources = await this.scannerCapabilities.get(device, source, refresh);
+    return this.withMargins(device, source, sources);
+  }
+  // Edges to skip are stored per scanner and paper source, keyed like the
+  // capability cache, and applied to every acquisition from that source.
+  private marginsKey(id: string) {
+    return `scan-margins:${this.mode}:${id}`;
+  }
+  private savedMargins(id: string): Record<string, ScanMargins> {
+    try {
+      const value = JSON.parse(this.store.setting(this.marginsKey(id)) ?? 'null');
+      if (value?.version === 1 && typeof value.entries === 'object' && value.entries !== null)
+        return value.entries;
+    } catch {
+      // Damaged settings are treated as no skipped edges.
+    }
+    return {};
+  }
+  private scanMargins(device: Device, source?: string): ScanMargins | undefined {
+    const margins = this.savedMargins(device.id)[JSON.stringify(source ?? null)];
+    return hasScanMargins(margins) ? margins : undefined;
+  }
+  private withMargins(device: Device, source: string | undefined, sources: ScanSources) {
+    const margins = this.scanMargins(device, source);
+    return margins ? { ...sources, margins } : sources;
+  }
+  async setScanMargins(deviceId: string, source: string | undefined, margins: ScanMargins) {
+    const device = this.device(deviceId);
+    if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
+    const sources = await this.scannerCapabilities.get(device, source);
+    if (hasScanMargins(margins)) {
+      if (!sources.acquisitionArea)
+        throw new AppError(
+          409,
+          'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
+        );
+      if (!scanAreaWithin(sources.acquisitionArea, margins))
+        throw new AppError(400, SCAN_MARGINS_ERROR);
+    }
+    const entries = this.savedMargins(device.id);
+    const key = JSON.stringify(source ?? null);
+    if (hasScanMargins(margins)) entries[key] = margins;
+    else delete entries[key];
+    if (Object.keys(entries).length)
+      this.store.set(this.marginsKey(device.id), JSON.stringify({ version: 1, entries }));
+    else this.store.deleteSetting(this.marginsKey(device.id));
+    return this.withMargins(device, source, sources);
+  }
+  // Scans the empty glass (or a blank sheet in a feeder) without skipped edges
+  // and returns the margins that keep its dark frame out. Nothing is saved.
+  async measureScanMargins(deviceId: string, source?: string): Promise<ScanMargins> {
+    const device = this.device(deviceId);
+    if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
+    if (this.activeScanners.has(deviceId))
+      throw new AppError(409, 'This scanner is already in use.');
+    this.activeScanners.add(deviceId);
+    let directory: string | undefined;
+    try {
+      const capabilities = await this.scannerCapabilities.get(device, source);
+      if (!capabilities.acquisitionArea)
+        throw new AppError(
+          409,
+          'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
+        );
+      directory = await mkdtemp(join(tmpdir(), 'owp-margins-'));
+      const path = join(directory, 'page-1.png');
+      await this.provider.scan(
+        device,
+        path,
+        {
+          resolution: measuringResolution(capabilities),
+          color: measuringColor(capabilities),
+          ...(source ? { source } : {}),
+        },
+        1,
+      );
+      return await measureScanFrame(path, capabilities.acquisitionArea);
+    } finally {
+      this.activeScanners.delete(deviceId);
+      if (directory) await rm(directory, { recursive: true, force: true });
+    }
   }
   scan(deviceId: string, options: ScanOptions, jobId?: string) {
     const device = this.device(deviceId);
@@ -487,7 +588,9 @@ export class Service {
     job.options = options;
     this.activeScanners.add(deviceId);
     const controller = new AbortController();
-    const task = this.performScan(job, device, options, controller.signal).finally(() => {
+    const margins = this.scanMargins(device, options.source);
+    const acquisition = margins ? { ...options, margins } : options;
+    const task = this.performScan(job, device, acquisition, controller.signal).finally(() => {
       this.activeScans.delete(job.id);
       this.activeScanners.delete(deviceId);
       this.activeJobs.delete(job.id);
@@ -585,7 +688,7 @@ export class Service {
   private async performScan(
     job: StoredJob,
     device: Device,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     signal: AbortSignal,
   ) {
     try {

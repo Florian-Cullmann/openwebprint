@@ -16,6 +16,7 @@ import {
   printOptionsSchema,
   scanOptionsSchema,
   scanChoiceSchema,
+  scanMarginsSchema,
   scanPagesSchema,
   scanExportSchema,
   retentionSchema,
@@ -388,6 +389,24 @@ export async function createApp(
     return workspace.run((service) =>
       service.scanSources(idParam.parse(req.params).id, source, refresh === 'true'),
     );
+  });
+  app.put('/api/devices/:id/scan-margins', async (req) => {
+    const { source, margins } = z
+      .object({ source: scanChoiceSchema.optional(), margins: scanMarginsSchema })
+      .strict()
+      .parse(req.body);
+    return workspace.run((service) =>
+      service.setScanMargins(idParam.parse(req.params).id, source, margins),
+    );
+  });
+  app.post('/api/devices/:id/scan-margins/measure', async (req) => {
+    const { source } = z
+      .object({ source: scanChoiceSchema.optional() })
+      .strict()
+      .parse(req.body ?? {});
+    return workspace.run(async (service) => ({
+      margins: await service.measureScanMargins(idParam.parse(req.params).id, source),
+    }));
   });
   app.post('/api/scans/:id/pages', async (req) => {
     const input = scanPagesSchema.parse(req.body);

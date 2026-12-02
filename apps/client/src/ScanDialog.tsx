@@ -18,6 +18,7 @@ import {
   renameScanSchema,
   MAX_SCAN_PIXELS,
   scanPixelCount,
+  scanAreaWithin,
   FALLBACK_SCAN_RESOLUTIONS,
   FALLBACK_SCAN_COLOR_MODES,
   scanSettingsError,
@@ -33,6 +34,7 @@ import { Modal, Spinner } from './ui';
 import { DeviceDialog } from './DeviceDialog';
 import { useScanPageDrag } from './useScanPageDrag';
 import { ScanCropEditor } from './ScanCropEditor';
+import { ScanMarginsControl } from './ScanMarginsControl';
 import { ColorModeControl, ResolutionControl } from './CapabilityControls';
 import { ScanDownload } from './ScanDownload';
 import { DocumentExpiry } from './DocumentExpiry';
@@ -107,6 +109,10 @@ export function ScanDialog({
   const resolutions = sources.resolutions ?? FALLBACK_SCAN_RESOLUTIONS;
   const colorModes = sources.colorModes ?? FALLBACK_SCAN_COLOR_MODES;
   const settingsError = scanSettingsError(sources, { resolution, color });
+  // Skipped edges shrink what is acquired; show the area actually scanned.
+  const scanArea =
+    sources.acquisitionArea &&
+    (scanAreaWithin(sources.acquisitionArea, sources.margins) ?? sources.acquisitionArea);
   const invalidSettings = !!settingsError;
   useEffect(() => {
     if (!locked && focusAfterRemoval.current) {
@@ -778,18 +784,26 @@ export function ScanDialog({
                       )}
                     </p>
                   )}
+                {deviceId && !running && !settingsLoading && (
+                  <ScanMarginsControl
+                    deviceId={deviceId}
+                    source={source}
+                    sources={sources}
+                    feeder={!!feeder}
+                    disabled={locked}
+                    saved={setSources}
+                  />
+                )}
                 {!running && !settingsLoading && (
                   <p className={s.small}>
-                    {sources.acquisitionArea
+                    {scanArea
                       ? t(
                           'Scan area: {width} × {height} mm · {megapixels} megapixels at {resolution} dpi.',
                           {
-                            width: Number(sources.acquisitionArea.widthMm.toFixed(1)),
-                            height: Number(sources.acquisitionArea.heightMm.toFixed(1)),
+                            width: Number(scanArea.widthMm.toFixed(1)),
+                            height: Number(scanArea.heightMm.toFixed(1)),
                             megapixels: Number(
-                              (
-                                scanPixelCount(sources.acquisitionArea, resolution) / 1_000_000
-                              ).toFixed(1),
+                              (scanPixelCount(scanArea, resolution) / 1_000_000).toFixed(1),
                             ),
                             resolution,
                           },

@@ -10,7 +10,7 @@ import {
 } from '@openwebprint/shared';
 import { AppError } from '../errors.js';
 import type { StoredJob } from '../store.js';
-import type { Provider } from './types.js';
+import type { AcquisitionOptions, Provider } from './types.js';
 export const demoDevices: DeviceInput[] = [
   {
     name: 'Brother MFC-L2750DW',
@@ -90,13 +90,21 @@ export class DemoProvider implements Provider {
   async scan(
     _device: Device,
     outputPath: string,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     pageLimit = 100,
     signal?: AbortSignal,
   ) {
     signal?.throwIfAborted();
-    const settingsError = scanSettingsError(await this.scanSources(), options);
+    const settingsError = scanSettingsError(
+      { ...(await this.scanSources()), margins: options.margins },
+      options,
+    );
     if (settingsError) throw new AppError(400, settingsError);
+    const width = Math.round((1240 * options.resolution) / 150);
+    const height = Math.round((1754 * options.resolution) / 150);
+    // Skipped edges are left out of the simulated acquisition, as a scanner would.
+    const px = (mm = 0) => Math.round((mm * options.resolution) / 25.4);
+    const margins = options.margins;
     const image = await sharp(
       Buffer.from(`<svg width="1240" height="1754" xmlns="http://www.w3.org/2000/svg">
     <rect width="1240" height="1754" fill="#fff"/><rect x="90" y="100" width="50" height="50" rx="10" fill="#24252a"/>
@@ -112,10 +120,13 @@ export class DemoProvider implements Provider {
     )
       // The sample represents an A4 page at 150 dpi; scale its pixels to the
       // simulated acquisition resolution so exported dimensions stay constant.
-      .resize(
-        Math.round((1240 * options.resolution) / 150),
-        Math.round((1754 * options.resolution) / 150),
-      )
+      .resize(width, height)
+      .extract({
+        left: px(margins?.left),
+        top: px(margins?.top),
+        width: width - px(margins?.left) - px(margins?.right),
+        height: height - px(margins?.top) - px(margins?.bottom),
+      })
       .png()
       .toBuffer();
     const count = options.batch ? (options.duplex || options.source === 'ADF Duplex' ? 4 : 3) : 1;

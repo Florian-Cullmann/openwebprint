@@ -5,13 +5,16 @@ import type {
   DeviceInput,
   DiscoveryResult,
   PrintOptions,
-  ScanOptions,
   JobStatus,
+  ScanArea,
+  ScanMargins,
 } from '@openwebprint/shared';
 import {
   MAX_SCAN_PAGES,
   PRINT_SIDES,
   PRINT_COLOR_MODES,
+  hasScanMargins,
+  scanAreaWithin,
   scanSettingsError,
   type ScanSources,
 } from '@openwebprint/shared';
@@ -20,7 +23,7 @@ import { dirname, basename, join } from 'node:path';
 import { AppError } from '../errors.js';
 import type { StoredJob } from '../store.js';
 import { command, CommandError, type Command } from './command.js';
-import type { Provider } from './types.js';
+import type { AcquisitionOptions, Provider } from './types.js';
 import { hostDiscovery } from './host-discovery.js';
 import { saneCapabilities } from './sane-capabilities.js';
 
@@ -83,6 +86,23 @@ export function validatePrinterUri(value: string) {
     );
   }
   return url.href;
+}
+// scanimage reads -x/-y as the extent from the -l/-t origin, so skipped edges
+// move the origin and shrink the extent. Without margins nothing changes.
+function geometry(area: ScanArea, margins?: ScanMargins) {
+  const inner = margins && scanAreaWithin(area, margins);
+  if (!margins || !inner) return ['-x', String(area.widthMm), '-y', String(area.heightMm)];
+  const mm = (value: number) => String(Number(value.toFixed(3)));
+  return [
+    '-l',
+    mm(margins.left),
+    '-t',
+    mm(margins.top),
+    '-x',
+    mm(inner.widthMm),
+    '-y',
+    mm(inner.heightMm),
+  ];
 }
 export function validateScanner(value: string) {
   if (
@@ -420,7 +440,7 @@ export class HardwareProvider implements Provider {
   async scan(
     device: Device,
     outputPath: string,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     pageLimit = MAX_SCAN_PAGES,
     signal?: AbortSignal,
   ) {
@@ -429,7 +449,13 @@ export class HardwareProvider implements Provider {
       throw new AppError(400, 'Choose a document feeder source for batch scanning.');
     const capabilities = await this.scanSources(device, options.source, signal);
     signal?.throwIfAborted();
-    const settingsError = scanSettingsError(capabilities, options);
+    const margins = hasScanMargins(options.margins) ? options.margins : undefined;
+    if (margins && !capabilities.acquisitionArea)
+      throw new AppError(
+        409,
+        'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
+      );
+    const settingsError = scanSettingsError({ ...capabilities, margins }, options);
     if (settingsError) throw new AppError(400, settingsError);
     if (options.source || options.duplex) {
       const source = capabilities.sources.find((s) => s.name === options.source);
@@ -465,14 +491,7 @@ export class HardwareProvider implements Provider {
           '--mode',
           options.color,
           // Apply the exact area checked above, after source/resolution/mode.
-          ...(capabilities.acquisitionArea
-            ? [
-                '-x',
-                String(capabilities.acquisitionArea.widthMm),
-                '-y',
-                String(capabilities.acquisitionArea.heightMm),
-              ]
-            : []),
+          ...(capabilities.acquisitionArea ? geometry(capabilities.acquisitionArea, margins) : []),
         ],
         options.batch ? 600_000 : 120_000,
         signal,
