@@ -44,6 +44,9 @@ export const publicMessages = {
   device_configuring: 'Device configuration is in progress. Try again when it finishes.',
   device_settings_changed:
     'This device has changed. Reopen the editor to see its current settings.',
+  device_address_changed: 'The device address changed. Review the destination and try again.',
+  device_printer_options_unsupported:
+    'The new printer must support a color mode, sides option and paper size used by this app.',
   device_demo_address: 'Demo addresses can only be used in demo mode.',
   device_destination_conflict: 'This destination is already configured or being added.',
   device_operation_active: 'The device is in use. Try again when the operation finishes.',

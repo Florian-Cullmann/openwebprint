@@ -53,7 +53,7 @@ If queue creation requires administrator authentication, create the queue using 
 
 CUPS must report at least one supported A4/A5/Letter media size and an application-supported sides option for printing to be enabled. Color and each duplex binding edge are checked from IPP capabilities: only advertised single-sided, long-edge, or short-edge options are offered. Missing sides information is shown as unavailable and blocks submission until capabilities can be retrieved. A paused queue appears offline/held; a ready queue is the scheduler's report, not a physical device probe. This prevents inventing consumable levels or network reachability.
 
-Editing a printer to use an existing `cups://QUEUE` checks the queue and reads its attributes. Changing to an IPP/IPPS address provisions a fresh driverless queue and checks its attributes before switching. The former queue stays available to other applications. Editing a scanner address probes the new SANE ID and refreshes the saved source settings.
+Editing a printer to use an existing `cups://QUEUE` checks the queue and reads its attributes. Changing to an IPP/IPPS address provisions a fresh driverless queue. Before switching, the new queue must report at least one supported color mode, sides option, and paper size. The former queue stays available to other applications. Editing a scanner address probes the new SANE ID and refreshes the saved source settings.
 
 Removing a device does not delete CUPS configuration or external jobs. This also applies to `owp_…` queues that openwebprint originally created. Reimport an existing queue from discovery rather than creating duplicates for the same physical printer. Separate printer and scanner entries are intentional for multifunction devices.
 

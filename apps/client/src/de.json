@@ -697,6 +697,10 @@
   "Save changes": "Änderungen speichern",
   "Device configuration is in progress. Try again when it finishes.": "Das Gerät wird gerade konfiguriert. Versuche es anschließend erneut.",
   "This device has changed. Reopen the editor to see its current settings.": "Die Geräteeinstellungen wurden geändert. Öffne den Dialog erneut, um die aktuellen Einstellungen zu sehen.",
+  "The device address changed. Review the destination and try again.": "Die Geräteadresse wurde geändert. Prüfe das Ziel und versuche es erneut.",
+  "The new printer must support a color mode, sides option and paper size used by this app.": "Der neue Drucker muss einen Farbmodus, eine Seitenoption und ein Papierformat unterstützen, die diese App anbietet.",
+  "The printer address changed. Confirm the new destination before printing.": "Die Druckeradresse wurde geändert. Bestätige das neue Ziel vor dem Drucken.",
+  "Use updated printer": "Neue Druckeradresse übernehmen",
   "Demo addresses can only be used in demo mode.": "Demo-Adressen können nur im Demo-Modus verwendet werden.",
   "This destination is already configured or being added.": "Diese Adresse ist bereits eingerichtet oder wird gerade hinzugefügt.",
   "The device is in use. Try again when the operation finishes.": "Das Gerät wird gerade verwendet. Versuche es anschließend erneut."

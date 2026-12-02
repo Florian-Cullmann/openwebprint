@@ -20,7 +20,7 @@ import { dirname, basename, join } from 'node:path';
 import { AppError } from '../errors.js';
 import type { StoredJob } from '../store.js';
 import { command, CommandError, type Command } from './command.js';
-import type { Provider } from './types.js';
+import type { DeviceSetupOptions, Provider } from './types.js';
 import { hostDiscovery } from './host-discovery.js';
 import { saneCapabilities } from './sane-capabilities.js';
 
@@ -244,7 +244,7 @@ export class HardwareProvider implements Provider {
       }, 4000);
     });
   }
-  async add(input: DeviceInput, id: string, replacing = false): Promise<Device> {
+  async add(input: DeviceInput, id: string, options?: DeviceSetupOptions): Promise<Device> {
     if (input.kind === 'scanner') {
       const target = validateScanner(input.address);
       // Probe the exact backend before storing it; discovery alone is not a health check.
@@ -260,13 +260,16 @@ export class HardwareProvider implements Provider {
       };
     }
     let queue: string;
-    if (input.address.startsWith('cups://')) {
+    const existingQueue = input.address.startsWith('cups://');
+    if (existingQueue) {
       queue = validateQueue(input.address.slice(7));
       await this.cups('lpstat', ['-p', queue]);
     } else {
       const uri = validatePrinterUri(input.address);
       // A replacement must never repoint the current queue or one owned by another user.
-      queue = `owp_${(replacing ? randomUUID() : id).replaceAll('-', '')}`;
+      queue = `owp_${(options?.replacing ? randomUUID() : id).replaceAll('-', '')}`;
+      // Discovery can see the queue as soon as lpadmin creates it.
+      options?.reserveQueue(queue);
       await this.cups('lpadmin', [
         '-p',
         queue,
@@ -287,10 +290,17 @@ export class HardwareProvider implements Provider {
       provider: 'cups',
       status: 'unknown',
     });
-    if (replacing && !device.capabilities) {
-      // Only remove the fresh queue we just created, never an imported one.
-      if (!input.address.startsWith('cups://')) await this.cups('lpadmin', ['-x', queue]);
-      throw new AppError(502, 'Unable to retrieve print options. Check the CUPS connection.');
+    if (options?.replacing) {
+      const caps = device.capabilities;
+      if (!caps?.colorModes?.length || !caps.sides?.length || !caps.media.length) {
+        if (!existingQueue) await this.cups('lpadmin', ['-x', queue]);
+        if (!caps)
+          throw new AppError(502, 'Unable to retrieve print options. Check the CUPS connection.');
+        throw new AppError(
+          422,
+          'The new printer must support a color mode, sides option and paper size used by this app.',
+        );
+      }
     }
     return device;
   }

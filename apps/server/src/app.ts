@@ -37,6 +37,7 @@ const credentials = z.object({
   password: z.string().min(1),
 });
 const idParam = z.object({ id: z.uuid() });
+const deviceAddress = deviceInputSchema.shape.address.optional();
 export async function createApp(
   config: Config,
   options: {
@@ -288,15 +289,23 @@ export async function createApp(
     return { ok: true };
   });
   app.post('/api/print', async (req, reply) => {
+    // Older clients may send just the device ID after the file.
+    // Capture addresses before reading the upload.
+    const addresses = new Map(
+      store.devices(workspace.mode).map(({ id, address }) => [id, address]),
+    );
     const fields: Record<string, string> = {};
     let file: { data: Buffer; mime: string; name: string } | undefined;
-    for await (const part of req.parts()) {
+    for await (const part of req.parts({ limits: { fields: 3, parts: 4 } })) {
       if (part.type === 'file') {
         if (part.fieldname !== 'file') throw new AppError(400, 'Unknown upload field.');
         file = { data: await part.toBuffer(), mime: part.mimetype, name: part.filename };
         if (part.file.truncated) throw new AppError(413, 'The file exceeds 25 MB.');
       } else {
-        if (!['deviceId', 'options'].includes(part.fieldname) || typeof part.value !== 'string')
+        if (
+          !['deviceId', 'deviceAddress', 'options'].includes(part.fieldname) ||
+          typeof part.value !== 'string'
+        )
           throw new AppError(400, 'Invalid print parameters.');
         fields[part.fieldname] = part.value;
       }
@@ -308,13 +317,17 @@ export async function createApp(
     } catch {
       throw new AppError(400, 'Invalid print options.');
     }
+    const deviceId = z.uuid().parse(fields.deviceId);
+    const expectedAddress =
+      deviceAddress.parse(fields.deviceAddress) ?? addresses.get(deviceId) ?? null;
     const job = await workspace.run((service) =>
       service.print(
-        z.uuid().parse(fields.deviceId),
+        deviceId,
         file.data,
         file.mime,
         file.name,
         printOptionsSchema.parse(input),
+        expectedAddress,
       ),
     );
     return reply.code(201).send(job);
@@ -323,6 +336,7 @@ export async function createApp(
     const input = z
       .object({
         deviceId: z.uuid(),
+        deviceAddress,
         options: printOptionsSchema,
         revision: z.string().min(1).max(80).optional(),
       })
@@ -334,6 +348,7 @@ export async function createApp(
         input.deviceId,
         input.options,
         input.revision,
+        input.deviceAddress,
       ),
     );
     return reply.code(201).send(job);
@@ -379,12 +394,19 @@ export async function createApp(
   });
   app.post('/api/scans', async (req, reply) => {
     const input = z
-      .object({ deviceId: z.uuid(), options: scanOptionsSchema, jobId: z.uuid().optional() })
+      .object({
+        deviceId: z.uuid(),
+        deviceAddress,
+        options: scanOptionsSchema,
+        jobId: z.uuid().optional(),
+      })
       .parse(req.body);
     return reply
       .code(202)
       .send(
-        await workspace.run((service) => service.scan(input.deviceId, input.options, input.jobId)),
+        await workspace.run((service) =>
+          service.scan(input.deviceId, input.options, input.jobId, input.deviceAddress),
+        ),
       );
   });
   app.get('/api/devices/:id/scan-sources', async (req) => {

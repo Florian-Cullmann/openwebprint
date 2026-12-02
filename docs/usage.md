@@ -20,6 +20,8 @@ Under **Devices**, choose the pencil beside a printer or scanner to edit its nam
 
 An address change checks the new destination before saving. Wait for active operations to finish. If a print is marked **Unknown status**, check its outcome in CUPS or at the printer. Once verified, you can delete the unconfirmed job in **Jobs** to unblock the address change. Deleting a job also removes its retained document.
 
+An open print dialog asks you to confirm a changed printer address before submitting. If the destination changes while a file is uploading, the upload is rejected so you can review the new address. An open scan dialog reloads the scanner settings when its address changes.
+
 ## Connection interruptions
 
 Status reads stop waiting after 30 seconds, including when a response starts but never finishes. Overview, job history, and active scan polling show a connection message and resume automatically when a later read succeeds. Print and scan submissions are never automatically repeated.

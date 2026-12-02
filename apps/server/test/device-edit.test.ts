@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { request as httpRequest } from 'node:http';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Device, DeviceUpdate } from '@openwebprint/shared';
 import { DemoProvider } from '../src/providers/demo.js';
@@ -22,6 +24,12 @@ const printOptions = {
   sides: 'one-sided',
   media: 'iso_a4_210x297mm',
 } as const;
+const printerAttributes = {
+  'printer-state': 'idle',
+  'print-color-mode-supported': ['monochrome'],
+  'sides-supported': ['one-sided'],
+  'media-supported': ['iso_a4_210x297mm'],
+};
 
 it('preserves the original scanner, PDF and job name across an address change, restart and append', async () => {
   const provider = new DemoProvider();
@@ -111,9 +119,7 @@ it('validates input, access, mode and stale edits, and changes labels without pr
 
 it('keeps existing CUPS queues intact and rolls back a failed replacement probe (stubbed CUPS)', async () => {
   const run = vi.fn(async (_tool: string, _args: string[]) => '');
-  const request = vi
-    .fn()
-    .mockResolvedValue({ 'printer-state': 'idle', 'print-color-mode-supported': ['monochrome'] });
+  const request = vi.fn().mockResolvedValue(printerAttributes);
   const provider = new HardwareProvider('localhost:631', run, request);
   f = await fixture({ provider, mode: 'hardware' });
   const first = await f.service.addDevice({
@@ -147,8 +153,21 @@ it('keeps existing CUPS queues intact and rolls back a failed replacement probe 
   expect(run.mock.calls[1]).toEqual(['lpadmin', ['-h', 'localhost:631', '-x', queue]]);
   expect(f.service.device(first.id)).toEqual(first);
   run.mockClear();
+  request.mockResolvedValueOnce({ ...printerAttributes, 'sides-supported': undefined });
+  await expect(change('cups://NoSides')).rejects.toThrow('must support a color mode');
+  expect(run.mock.calls).toEqual([['lpstat', ['-h', 'localhost:631', '-p', 'NoSides']]]);
+  expect(f.service.device(first.id)).toEqual(first);
+  run.mockClear();
+  request.mockResolvedValueOnce({ ...printerAttributes, 'media-supported': ['unsupported'] });
+  await expect(change('ipp://new.local/ipp/print')).rejects.toThrow('must support a color mode');
+  expect(run.mock.calls[1]).toEqual([
+    'lpadmin',
+    ['-h', 'localhost:631', '-x', run.mock.calls[0][1][3]],
+  ]);
+  expect(f.service.device(first.id)).toEqual(first);
+  run.mockClear();
   request.mockResolvedValueOnce({
-    'printer-state': 'idle',
+    ...printerAttributes,
     'print-color-mode-supported': ['color'],
   });
   const updated = await change('cups://Replacement');
@@ -184,6 +203,151 @@ it('keeps existing CUPS queues intact and rolls back a failed replacement probe 
   ]);
   expect(driverless.target).toMatch(/^owp_[a-f0-9]{32}$/);
   expect(driverless.target).not.toBe(first.target);
+});
+
+it('reserves a fresh CUPS queue before creation and through failed-probe cleanup', async () => {
+  let queueCreated!: (queue: string) => void;
+  const creating = new Promise<string>((resolve) => {
+    queueCreated = resolve;
+  });
+  let continueProbe!: () => void;
+  const created = new Promise<void>((resolve) => {
+    continueProbe = resolve;
+  });
+  const run = vi.fn(async (tool: string, args: string[]) => {
+    if (tool === 'lpadmin' && args[2] === '-p') {
+      queueCreated(args[3]);
+      await created;
+    }
+    return '';
+  });
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(printerAttributes)
+    .mockRejectedValueOnce(new Error('Probe failed'));
+  const provider = new HardwareProvider('localhost:631', run, request);
+  f = await fixture({ provider, mode: 'hardware' });
+  const input = { kind: 'printer', name: 'Printer', location: '', address: 'cups://Old' } as const;
+  const printer = await f.service.addDevice(input);
+  const updating = f.service.updateDevice(
+    printer.id,
+    edit(printer, { address: 'ipp://new.local' }),
+  );
+  const failure = expect(updating).rejects.toThrow('Unable to retrieve print options');
+  const queue = await creating;
+  try {
+    await expect(f.service.addDevice({ ...input, address: `cups://${queue}` })).rejects.toThrow(
+      'already configured',
+    );
+    expect(run.mock.calls).toHaveLength(2);
+  } finally {
+    continueProbe();
+    await failure;
+  }
+  expect(run.mock.calls[2]).toEqual(['lpadmin', ['-h', 'localhost:631', '-x', queue]]);
+  expect(f.store.devices('hardware')).toEqual([printer]);
+});
+
+it('rejects a legacy upload if the printer changes before the file has arrived', async () => {
+  const provider = new DemoProvider();
+  const print = vi.spyOn(provider, 'print');
+  f = await fixture({ provider });
+  const printer = f.store.devices('demo').find((device) => device.kind === 'printer')!;
+  const origin = await f.app.listen({ host: '127.0.0.1', port: 0 });
+  const document = await pdf();
+  const form = new FormData();
+  form.set('file', new Blob([new Uint8Array(document)], { type: 'application/pdf' }), 'sample.pdf');
+  form.set('deviceId', printer.id);
+  form.set('options', JSON.stringify(printOptions));
+  const encoded = new Request(`${origin}/api/print`, { method: 'POST', body: form });
+  const body = Buffer.from(await encoded.arrayBuffer());
+  const split = body.indexOf(document) + 8;
+  const accepted = once(f.app.server, 'request');
+  const upload = httpRequest(encoded.url, {
+    method: encoded.method,
+    headers: {
+      ...f.headers,
+      'content-type': encoded.headers.get('content-type')!,
+      'content-length': body.length,
+    },
+  });
+  const result = once(upload, 'response');
+  upload.write(body.subarray(0, split));
+  const [incoming] = await accepted;
+  try {
+    await vi.waitFor(() => expect(incoming.readableFlowing).toBe(true));
+    await f.service.updateDevice(printer.id, edit(printer, { address: 'demo://new-printer' }));
+  } finally {
+    upload.end(body.subarray(split));
+  }
+  const [response] = await result;
+  const chunks: Buffer[] = [];
+  for await (const chunk of response) chunks.push(chunk);
+  expect(response.statusCode).toBe(409);
+  expect(JSON.parse(Buffer.concat(chunks).toString())).toMatchObject({
+    code: 'device_address_changed',
+  });
+  expect(print).not.toHaveBeenCalled();
+  expect(f.store.jobs('demo')).toEqual([]);
+});
+
+it('checks the selected destination for uploaded and saved prints and scans', async () => {
+  const provider = new DemoProvider();
+  const print = vi.spyOn(provider, 'print');
+  f = await fixture({ provider });
+  const [printer, scanner] = f.store.devices('demo');
+  const updated = await f.service.updateDevice(
+    printer.id,
+    edit(printer, { address: 'demo://replacement-printer' }),
+  );
+  const document = await pdf();
+  const upload = async (deviceAddress: string) => {
+    const form = new FormData();
+    form.set('deviceId', printer.id);
+    form.set('deviceAddress', deviceAddress);
+    form.set('options', JSON.stringify(printOptions));
+    form.set(
+      'file',
+      new Blob([new Uint8Array(document)], { type: 'application/pdf' }),
+      'sample.pdf',
+    );
+    const encoded = new Request('http://localhost/api/print', { method: 'POST', body: form });
+    return f!.app.inject({
+      method: 'POST',
+      url: '/api/print',
+      headers: { ...f!.headers, 'content-type': encoded.headers.get('content-type')! },
+      payload: Buffer.from(await encoded.arrayBuffer()),
+    });
+  };
+  const stale = await upload(printer.address);
+  expect(stale.statusCode).toBe(409);
+  expect(stale.json().code).toBe('device_address_changed');
+  const current = await upload(updated.address);
+  expect(current.statusCode).toBe(201);
+  expect(print.mock.calls[0][0].address).toBe(updated.address);
+  const saved = await f.app.inject({
+    method: 'POST',
+    url: `/api/jobs/${current.json().id}/print`,
+    headers: f.headers,
+    payload: { deviceId: printer.id, deviceAddress: printer.address, options: printOptions },
+  });
+  expect(saved.statusCode).toBe(409);
+  expect(saved.json().code).toBe('device_address_changed');
+  expect(print).toHaveBeenCalledTimes(1);
+
+  await f.service.updateDevice(
+    scanner.id,
+    edit(scanner, { address: 'demo://replacement-scanner' }),
+  );
+  const scan = await f.app.inject({
+    method: 'POST',
+    url: '/api/scans',
+    headers: f.headers,
+    payload: { deviceId: scanner.id, deviceAddress: scanner.address, options: scanOptions },
+  });
+  expect(scan.statusCode).toBe(409);
+  expect(scan.json().code).toBe('device_address_changed');
+  expect(f.store.jobs('demo')).toHaveLength(1);
 });
 
 it('blocks address changes throughout print preflight and while a submission is unconfirmed', async () => {

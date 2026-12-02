@@ -76,7 +76,7 @@ export class Service {
   readonly filesDir: string;
   private tasks = new Set<Promise<void>>();
   private activeJobs = new Set<string>();
-  private configuring = new Map<string, string>(); // Device ID -> reserved destination.
+  private configuring = new Map<string, Set<string>>(); // Device ID -> reserved destinations.
   private deviceUsers = new Map<string, number>();
   private activeScanners = new Set<string>();
   private activeScans = new Map<string, { controller: AbortController; task: Promise<void> }>();
@@ -295,12 +295,17 @@ export class Service {
       throw new AppError(400, 'Demo addresses can only be used in demo mode.');
     const key = destinationKey(input);
     this.assertDestinationAvailable(key, id);
-    this.configuring.set(id, key);
+    const destinations = new Set([key]);
+    this.configuring.set(id, destinations);
     try {
-      const device = await this.provider.add(input, id, replacing);
-      // An IPP queue can appear in discovery while CUPS is still probing it.
-      if (device.provider === 'cups' && device.target)
-        this.assertDestinationAvailable(`cups://${device.target.toLowerCase()}`, id);
+      const device = await this.provider.add(input, id, {
+        replacing,
+        reserveQueue: (queue) => {
+          const alias = `cups://${queue.toLowerCase()}`;
+          this.assertDestinationAvailable(alias, id);
+          destinations.add(alias);
+        },
+      });
       this.store.putDevice(device);
       this.deviceCache = undefined;
       if (device.kind === 'scanner') {
@@ -324,7 +329,7 @@ export class Service {
               key === `cups://${other.target.toLowerCase()}`)),
       );
     const reserved = [...this.configuring].some(
-      ([owner, address]) => owner !== id && address === key,
+      ([owner, destinations]) => owner !== id && destinations.has(key),
     );
     if (configured || reserved)
       throw new AppError(409, 'This destination is already configured or being added.');
@@ -440,9 +445,26 @@ export class Service {
       hasFile: false,
     };
   }
-  async print(deviceId: string, data: Buffer, mime: string, name: string, options: PrintOptions) {
+  private assertDeviceAddress(device: Device, expectedAddress?: string | null) {
+    if (expectedAddress !== undefined && expectedAddress !== device.address)
+      throw new AppError(409, 'The device address changed. Review the destination and try again.');
+  }
+  async print(
+    deviceId: string,
+    data: Buffer,
+    mime: string,
+    name: string,
+    options: PrintOptions,
+    expectedAddress?: string | null,
+  ) {
     return this.useDevice(deviceId, () =>
-      this.submitPrint(deviceId, () => normalizeDocument(data, mime), name, options),
+      this.submitPrint(
+        deviceId,
+        () => normalizeDocument(data, mime),
+        name,
+        options,
+        expectedAddress,
+      ),
     );
   }
   async document(id: string, revision?: string) {
@@ -471,7 +493,13 @@ export class Service {
       );
     }
   }
-  async printSaved(id: string, deviceId: string, options: PrintOptions, revision?: string) {
+  async printSaved(
+    id: string,
+    deviceId: string,
+    options: PrintOptions,
+    revision?: string,
+    expectedAddress?: string,
+  ) {
     const source = this.store.job(id, this.mode);
     if (!source)
       throw new AppError(
@@ -491,7 +519,7 @@ export class Service {
       const data = await this.document(id, revision);
       // Retained PDFs were already normalized or exported internally; the upload
       // size limit must not prevent printing a larger, server-generated scan.
-      return this.submitPrint(deviceId, async () => data, source.title, options);
+      return this.submitPrint(deviceId, async () => data, source.title, options, expectedAddress);
     });
   }
   private async submitPrint(
@@ -499,6 +527,7 @@ export class Service {
     document: () => Promise<Buffer>,
     name: string,
     options: PrintOptions,
+    expectedAddress?: string | null,
   ) {
     let device = this.store.device(deviceId, this.mode);
     if (!device)
@@ -507,6 +536,7 @@ export class Service {
         'This printer is no longer available. Select another printer or add one on the Devices page.',
       );
     if (device.kind !== 'printer') throw new AppError(400, 'The selected device is not a printer.');
+    this.assertDeviceAddress(device, expectedAddress);
     device = await this.provider.inspect(device);
     if (device.status === 'offline')
       throw new AppError(
@@ -565,10 +595,11 @@ export class Service {
       throw new AppError(409, 'This scanner is already in use.');
     return this.useDevice(deviceId, () => this.scannerCapabilities.get(device, source, refresh));
   }
-  scan(deviceId: string, options: ScanOptions, jobId?: string) {
+  scan(deviceId: string, options: ScanOptions, jobId?: string, expectedAddress?: string) {
     this.assertNotConfiguring(deviceId);
     const device = this.device(deviceId);
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
+    this.assertDeviceAddress(device, expectedAddress);
     if (this.activeScanners.has(deviceId))
       throw new AppError(409, 'This scanner is already in use.');
     const job = jobId
