@@ -404,9 +404,9 @@ export async function createApp(
       .object({ source: scanChoiceSchema.optional() })
       .strict()
       .parse(req.body ?? {});
-    return workspace.run(async (service) => ({
-      margins: await service.measureScanMargins(idParam.parse(req.params).id, source),
-    }));
+    return workspace.run((service) =>
+      service.measureScanMargins(idParam.parse(req.params).id, source),
+    );
   });
   app.post('/api/scans/:id/pages', async (req) => {
     const input = scanPagesSchema.parse(req.body);

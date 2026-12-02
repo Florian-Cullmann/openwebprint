@@ -53,7 +53,13 @@ import {
   validateScanImage,
 } from './documents.js';
 import { ScannerCapabilities } from './scan-capabilities.js';
-import { measureScanFrame, measuringColor, measuringResolution } from './scan-margins.js';
+import {
+  measureAndCheck,
+  measureScanFrame,
+  measuringColor,
+  measuringResolution,
+  retried,
+} from './scan-margins.js';
 import { expired, retentionPolicy } from './retention.js';
 import { ScanExports } from './scan-export.js';
 
@@ -533,9 +539,11 @@ export class Service {
     else this.store.deleteSetting(this.marginsKey(device.id));
     return this.withMargins(device, source, sources);
   }
-  // Scans the empty glass (or a blank sheet in a feeder) without skipped edges
-  // and returns the margins that keep its dark frame out. Nothing is saved.
-  async measureScanMargins(deviceId: string, source?: string): Promise<ScanMargins> {
+  // Scans the empty glass (or a blank sheet in a feeder) without skipped edges and
+  // measures its dark frame. On a flatbed the suggested margins are then checked
+  // with short test scans, raising an edge the scanner did not skip; a feeder
+  // would need another sheet for each check. Nothing is saved.
+  async measureScanMargins(deviceId: string, source?: string) {
     const device = this.device(deviceId);
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
     if (this.activeScanners.has(deviceId))
@@ -545,19 +553,26 @@ export class Service {
     try {
       const capabilities = await this.scannerCapabilities.get(device, source);
       if (!supportsScanMargins(capabilities)) throw new AppError(409, SCAN_MARGINS_UNSUPPORTED);
-      directory = await mkdtemp(join(tmpdir(), 'owp-margins-'));
-      const path = join(directory, 'page-1.png');
-      await this.provider.scan(
-        device,
-        path,
-        {
-          resolution: measuringResolution(capabilities),
-          color: measuringColor(capabilities),
-          ...(source ? { source } : {}),
-        },
-        1,
-      );
-      return await measureScanFrame(path, capabilities.acquisitionArea);
+      const folder = (directory = await mkdtemp(join(tmpdir(), 'owp-margins-')));
+      const feeder = !!capabilities.sources.find((entry) => entry.name === source)?.feeder;
+      let count = 0;
+      return await measureAndCheck(capabilities.acquisitionArea, !feeder, async (options, area) => {
+        const path = join(folder, `scan-${++count}.png`);
+        await retried(() =>
+          this.provider.scan(
+            device,
+            path,
+            {
+              resolution: measuringResolution(capabilities),
+              color: measuringColor(capabilities),
+              ...(source ? { source } : {}),
+              ...options,
+            },
+            1,
+          ),
+        );
+        return measureScanFrame(path, area);
+      });
     } finally {
       this.activeScanners.delete(deviceId);
       if (directory) await rm(directory, { recursive: true, force: true });

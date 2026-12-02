@@ -43,11 +43,12 @@ export function ScanMarginsControl({
   const [draft, setDraft] = useState(() => draftOf(sources.margins));
   const [busy, setBusy] = useState<'measure' | 'save'>();
   const [error, setError] = useState('');
-  const [measured, setMeasured] = useState(false);
+  // How the last measurement was confirmed, until the values are edited.
+  const [measured, setMeasured] = useState<'measured' | 'checked' | 'raised'>();
   useEffect(() => {
     setEditing(false);
     setError('');
-    setMeasured(false);
+    setMeasured(undefined);
   }, [deviceId, source]);
   // Hidden where the source cannot move its scan origin; saved edges are not applied there.
   if (!supportsScanMargins(sources)) return null;
@@ -59,11 +60,14 @@ export function ScanMarginsControl({
   async function measure() {
     setBusy('measure');
     setError('');
-    setMeasured(false);
+    setMeasured(undefined);
     try {
-      const result = await post<{ margins: ScanMargins }>(`${path}/measure`, body);
+      const result = await post<{ margins: ScanMargins; checked: boolean; raised: boolean }>(
+        `${path}/measure`,
+        body,
+      );
       setDraft(draftOf(result.margins));
-      setMeasured(true);
+      setMeasured(result.raised ? 'raised' : result.checked ? 'checked' : 'measured');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -88,7 +92,7 @@ export function ScanMarginsControl({
         }),
       );
       setEditing(false);
-      setMeasured(false);
+      setMeasured(undefined);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -135,7 +139,7 @@ export function ScanMarginsControl({
                   value={draft[edge]}
                   onChange={(e) => {
                     setDraft({ ...draft, [edge]: e.target.value });
-                    setMeasured(false);
+                    setMeasured(undefined);
                   }}
                 />
               </label>
@@ -148,12 +152,18 @@ export function ScanMarginsControl({
           </p>
           {measured && (
             <p role="status" className={s.small}>
-              {t('Measured. Check the values and save.')}
+              {measured === 'raised'
+                ? t(
+                    'Measured and checked with test scans. This scanner ignores small edges, so some values are larger than the frame. Check them and save.',
+                  )
+                : measured === 'checked'
+                  ? t('Measured and checked with a test scan. Check the values and save.')
+                  : t('Measured. Check the values and save.')}
             </p>
           )}
           {busy === 'measure' && (
             <p role="status" className={s.small}>
-              {t('Measuring the scanner frame…')}
+              {t('Measuring the scanner frame. This can take a minute or two…')}
             </p>
           )}
           {error && (
@@ -174,7 +184,7 @@ export function ScanMarginsControl({
               onClick={() => {
                 setEditing(false);
                 setError('');
-                setMeasured(false);
+                setMeasured(undefined);
               }}
             >
               {t('Cancel')}

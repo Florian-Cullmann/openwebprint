@@ -71,6 +71,8 @@ export const publicMessages = {
     'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.',
   scan_margins_measure_too_dark:
     'The measuring scan is too dark. Leave the glass empty with the lid closed, or load one blank white sheet into the feeder, then measure again.',
+  scan_margins_not_applied:
+    'The scanner does not move its scan area as requested, so skipped edges cannot keep its dark frame out.',
   scan_margins_measure_dark_edge:
     'Something dark covers an edge of the measuring scan. Remove any document, close the lid and measure again.',
   could_not_remove_a_document_file_check_file_permissions:

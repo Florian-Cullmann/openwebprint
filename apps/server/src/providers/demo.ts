@@ -99,16 +99,21 @@ export class DemoProvider implements Provider {
   ) {
     signal?.throwIfAborted();
     const capabilities = await this.scanSources();
-    const margins =
-      hasScanMargins(options.margins) && supportsScanMargins(capabilities)
-        ? options.margins
-        : undefined;
+    const adjustable = supportsScanMargins(capabilities);
+    const margins = hasScanMargins(options.margins) && adjustable ? options.margins : undefined;
+    const strip = adjustable ? options.strip : undefined;
     const settingsError = scanSettingsError({ ...capabilities, margins }, options);
     if (settingsError) throw new AppError(400, settingsError);
     const width = Math.round((1240 * options.resolution) / 150);
     const height = Math.round((1754 * options.resolution) / 150);
-    // Skipped edges are left out of the simulated acquisition, as a scanner would.
+    // Skipped edges, and the rest of a measuring strip, are left out of the
+    // simulated acquisition, as a scanner would.
     const px = (mm = 0) => Math.round((mm * options.resolution) / 25.4);
+    const inner = {
+      width: width - px(margins?.left) - px(margins?.right),
+      height: height - px(margins?.top) - px(margins?.bottom),
+    };
+    const kept = strip ? Math.min(px(strip.heightMm), inner.height) : inner.height;
     const image = await sharp(
       Buffer.from(`<svg width="1240" height="1754" xmlns="http://www.w3.org/2000/svg">
     <rect width="1240" height="1754" fill="#fff"/><rect x="90" y="100" width="50" height="50" rx="10" fill="#24252a"/>
@@ -127,9 +132,9 @@ export class DemoProvider implements Provider {
       .resize(width, height)
       .extract({
         left: px(margins?.left),
-        top: px(margins?.top),
-        width: width - px(margins?.left) - px(margins?.right),
-        height: height - px(margins?.top) - px(margins?.bottom),
+        top: px(margins?.top) + (strip?.at === 'bottom' ? inner.height - kept : 0),
+        width: inner.width,
+        height: kept,
       })
       .png()
       .toBuffer();

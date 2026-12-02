@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import sharp from 'sharp';
 import {
   SCAN_MARGINS_ERROR,
@@ -15,7 +18,15 @@ import { DemoProvider } from '../src/providers/demo.js';
 import { HardwareProvider } from '../src/providers/hardware.js';
 import { saneCapabilities } from '../src/providers/sane-capabilities.js';
 import type { AcquisitionOptions } from '../src/providers/types.js';
-import { measureFrame, measuringColor, measuringResolution } from '../src/scan-margins.js';
+import {
+  CHECK_STRIP_MM,
+  measureAndCheck,
+  measureFrame,
+  measuringColor,
+  measuringResolution,
+  retried,
+  type MeasuringScan,
+} from '../src/scan-margins.js';
 import { publicJob, storedScanPages } from '../src/store.js';
 import { fixture } from './helpers.js';
 
@@ -82,6 +93,88 @@ describe('measuring the scanner frame (synthetic images)', () => {
   });
 });
 
+describe('checking measured edges with test strips (simulated scanner)', () => {
+  // A frame 0.85 mm deep at the top and 1.7 mm at the left (or wider at the
+  // bottom), measured as measureFrame does: what remains visible plus 0.3 mm,
+  // rounded up to 0.1 mm.
+  const reading = (remaining: number) =>
+    remaining > 1e-9 ? Math.ceil(Math.round((remaining + 0.3) * 1000) / 100) / 10 : 0;
+  function scanner(top: (requested: number) => number, bottomLeft = 1.7) {
+    return vi.fn<MeasuringScan>(async ({ margins = none, strip }) => ({
+      top: reading(0.85 - top(margins.top)),
+      left: reading((strip?.at === 'bottom' ? bottomLeft : 1.7) - margins.left),
+      right: 0,
+      bottom: 0,
+    }));
+  }
+  it('raises an edge the scanner does not move until test strips show no frame', async () => {
+    // Like a Brother DCP-L1652W: top offsets start about 3 mm short, and not
+    // below 0, and the left frame widens to 2.1 mm in its last few millimetres.
+    const scan = scanner((requested) => Math.max(0, requested - 3.03), 2.1);
+    const result = await measureAndCheck(area, true, scan);
+    // Top: 1.2 -> 2.4 -> 3.6 (0.57 mm moved, 0.6 mm left) -> 4.2, which moves
+    // 1.17 mm. Left: 2.0, then 0.1 mm + 0.3 mm more where the bottom strip shows it.
+    expect(result).toEqual({
+      margins: { top: 4.2, left: 2.4, right: 0, bottom: 0 },
+      checked: true,
+      raised: true,
+    });
+    expect(scan).toHaveBeenCalledTimes(1 + 4 * 2);
+    expect(scan.mock.calls[0]).toEqual([{}, area]);
+    const first = { top: 1.2, left: 2, right: 0, bottom: 0 };
+    const stripArea = { widthMm: 215.9 - 2, heightMm: CHECK_STRIP_MM };
+    expect(scan.mock.calls.slice(1, 3)).toEqual([
+      [{ margins: first, strip: { at: 'top', heightMm: 15 } }, stripArea],
+      [{ margins: first, strip: { at: 'bottom', heightMm: 15 } }, stripArea],
+    ]);
+  });
+  it('keeps measured edges a test strip confirms, and checks no edges or feeders', async () => {
+    const exact = scanner((requested) => requested);
+    expect(await measureAndCheck(area, true, exact)).toEqual({
+      margins: { top: 1.2, left: 2, right: 0, bottom: 0 },
+      checked: true,
+      raised: false,
+    });
+    expect(exact).toHaveBeenCalledTimes(3);
+    const feeder = scanner(() => 0);
+    expect(await measureAndCheck(area, false, feeder)).toMatchObject({ checked: false });
+    expect(feeder).toHaveBeenCalledTimes(1);
+    const clean = vi.fn<MeasuringScan>(async () => none);
+    expect(await measureAndCheck(area, true, clean)).toEqual({
+      margins: none,
+      checked: false,
+      raised: false,
+    });
+    expect(clean).toHaveBeenCalledTimes(1);
+  });
+  it('tries a measuring scan again after a pause before giving up', async () => {
+    let calls = 0;
+    const flaky = () =>
+      ++calls < 3 ? Promise.reject(new Error('Invalid argument')) : Promise.resolve(calls);
+    expect(await retried(flaky, [0, 0])).toBe(3);
+    calls = -10;
+    await expect(retried(flaky, [0, 0])).rejects.toThrow('Invalid argument');
+    expect(calls).toBe(-7);
+  });
+  it('checks the bottom with a strip at the bottom, and gives up where edges do not move', async () => {
+    const bottom = vi.fn<MeasuringScan>(async ({ strip }) => ({
+      ...none,
+      bottom: strip ? 0 : 1.1,
+    }));
+    expect((await measureAndCheck(area, true, bottom)).margins).toEqual({ ...none, bottom: 1.1 });
+    expect(bottom.mock.calls.map(([options]) => options.strip?.at)).toEqual([
+      undefined,
+      'top',
+      'bottom',
+    ]);
+    const ignored = scanner(() => 0);
+    await expect(measureAndCheck(area, true, ignored)).rejects.toMatchObject({
+      statusCode: 422,
+      message: expect.stringContaining('does not move its scan area'),
+    });
+  });
+});
+
 it('counts only the area inside the skipped edges against the pixel budget', () => {
   const capabilities = { resolutions: [1200], colorModes: ['Gray'], acquisitionArea: area };
   const options = { resolution: 1200, color: 'Gray' };
@@ -144,6 +237,22 @@ describe('SANE geometry (stubbed command)', () => {
     });
     expect(geometry(run).slice(-4)).toEqual(['-x', '215.9', '-y', '296.926']);
     expect(geometry(run)).not.toContain('-l');
+  });
+  it('scans a measuring strip at the top or bottom of the area inside the edges', async () => {
+    const margins = { top: 1.4, left: 1.7, right: 0, bottom: 2 };
+    for (const [at, top] of [
+      ['top', '1.4'],
+      ['bottom', '279.926'], // 296.926 - 2 - 15
+    ] as const) {
+      const run = stub();
+      await new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
+        resolution: 300,
+        color: 'Gray',
+        margins,
+        strip: { at, heightMm: 15 },
+      });
+      expect(geometry(run)).toEqual(['-l', '1.7', '-t', top, '-x', '214.2', '-y', '15']);
+    }
   });
   it('applies edges only where the source reports an adjustable area and origin', async () => {
     expect(saneCapabilities(options)).toMatchObject({
@@ -253,6 +362,24 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
     expect(f.store.setting(`scan-margins:demo:${id}`)).toBeUndefined();
   });
 
+  it('simulates a measuring strip inside the edges', async () => {
+    f = await fixture();
+    const folder = await mkdtemp(join(tmpdir(), 'owp-strip-'));
+    try {
+      const path = join(folder, 'strip.png');
+      await new DemoProvider().scan(scanner(), path, {
+        resolution: 300,
+        color: 'Gray',
+        margins: edges,
+        strip: { at: 'bottom', heightMm: 15 },
+      });
+      // 2480 px minus 24 px (2 mm) wide, 15 mm (177 px) high.
+      expect(await sharp(path).metadata()).toMatchObject({ width: 2456, height: 177 });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
   it('measures with a full-area gray scan, ignoring saved edges, without saving the result', async () => {
     const provider = new DemoProvider();
     const scan = vi.spyOn(provider, 'scan');
@@ -266,7 +393,7 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
     });
     expect(measured.statusCode, measured.body).toBe(200);
     // The demo page has no frame: white paper all the way to its edges.
-    expect(measured.json()).toEqual({ margins: none });
+    expect(measured.json()).toEqual({ margins: none, checked: false, raised: false });
     expect(scan.mock.calls.at(-1)![2]).toEqual({
       resolution: 300,
       color: 'Gray',

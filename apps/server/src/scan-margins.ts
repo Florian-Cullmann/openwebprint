@@ -2,13 +2,17 @@ import sharp from 'sharp';
 import {
   FALLBACK_SCAN_COLOR_MODES,
   FALLBACK_SCAN_RESOLUTIONS,
+  MAX_SCAN_MARGIN_MM,
   MAX_SCAN_PIXELS,
+  hasScanMargins,
+  scanAreaWithin,
   supportsScanResolution,
   type ScanArea,
   type ScanCapabilities,
   type ScanMargins,
 } from '@openwebprint/shared';
 import { AppError } from './errors.js';
+import type { ScanStrip } from './providers/types.js';
 
 // Measures the dark frame a scanner captures around an empty, closed glass (or
 // a blank sheet in a feeder) so that frame can be skipped at acquisition.
@@ -33,6 +37,90 @@ export function measuringColor(capabilities: ScanCapabilities) {
     modes.find((mode) => /gr[ae]y/i.test(mode)) ??
     modes.find((mode) => mode !== 'Lineart') ??
     'Gray'
+  );
+}
+
+// Some scanners ignore or shorten small origin offsets: a Brother DCP-L1652W
+// ignores top offsets below about 3 mm and starts about 3 mm short above that.
+// So each suggestion is checked with short strips scanned with it, and an edge
+// that still shows the frame moves further in by what remains visible.
+export const CHECK_STRIP_MM = 15;
+const MAX_CHECKS = 10;
+const EDGES = ['top', 'left', 'right', 'bottom'] as const;
+// Scans with the given margins (and strip) and measures the frame left in it.
+export type MeasuringScan = (
+  options: { margins?: ScanMargins; strip?: ScanStrip },
+  area: ScanArea,
+) => Promise<ScanMargins>;
+export interface MeasuredMargins {
+  margins: ScanMargins;
+  // Whether test scans confirmed the margins keep the frame out.
+  checked: boolean;
+  // Whether an edge had to be raised beyond the frame it measured.
+  raised: boolean;
+}
+export async function measureAndCheck(
+  area: ScanArea,
+  check: boolean,
+  scan: MeasuringScan,
+): Promise<MeasuredMargins> {
+  const measured = await scan({}, area);
+  if (!check || !hasScanMargins(measured))
+    return { margins: measured, checked: false, raised: false };
+  let margins = measured;
+  for (let attempt = 1; ; attempt++) {
+    const inner = scanAreaWithin(area, margins);
+    if (!inner) throw notApplied();
+    const stripArea = {
+      widthMm: inner.widthMm,
+      heightMm: Math.min(CHECK_STRIP_MM, inner.heightMm),
+    };
+    const top = await scan({ margins, strip: { at: 'top', heightMm: CHECK_STRIP_MM } }, stripArea);
+    // A side frame can widen down the page (by 0.7 mm on the Brother), so side
+    // edges are checked at the bottom too, where the bottom edge also shows.
+    const bottom =
+      margins.bottom > 0 || margins.left > 0 || margins.right > 0
+        ? await scan({ margins, strip: { at: 'bottom', heightMm: CHECK_STRIP_MM } }, stripArea)
+        : undefined;
+    const remaining: ScanMargins = {
+      top: top.top,
+      left: Math.max(top.left, bottom?.left ?? 0),
+      right: Math.max(top.right, bottom?.right ?? 0),
+      bottom: bottom?.bottom ?? 0,
+    };
+    if (!hasScanMargins(remaining)) {
+      const current = margins;
+      return {
+        margins,
+        checked: true,
+        raised: EDGES.some((edge) => current[edge] > measured[edge]),
+      };
+    }
+    if (attempt === MAX_CHECKS) throw notApplied();
+    const previous = margins;
+    margins = Object.fromEntries(
+      EDGES.map((edge) => [edge, Math.round((previous[edge] + remaining[edge]) * 10) / 10]),
+    ) as ScanMargins;
+    if (EDGES.some((edge) => margins[edge] > MAX_SCAN_MARGIN_MM)) throw notApplied();
+  }
+}
+// Measuring scans several times in a row, and a network scanner can briefly
+// refuse a request after a scan (sane-airscan: "Invalid argument"), so each
+// measuring scan is tried again after a pause.
+export async function retried<T>(task: () => Promise<T>, pauses = [5_000, 10_000]) {
+  for (const pause of pauses) {
+    try {
+      return await task();
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+  return task();
+}
+function notApplied() {
+  return new AppError(
+    422,
+    'The scanner does not move its scan area as requested, so skipped edges cannot keep its dark frame out.',
   );
 }
 

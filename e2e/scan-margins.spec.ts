@@ -37,14 +37,14 @@ test('measures, saves and applies skipped scan edges per paper source (demo scan
   await editor.getByRole('spinbutton', { name: 'Top' }).fill('1.5');
   await editor.getByRole('spinbutton', { name: 'Left' }).fill('2');
   await accessible(page);
-  await editor.screenshot({ path: `test-results/${info.project.name}-53-scan-edges-editor.png` });
+  await editor.screenshot({ path: `test-results/${info.project.name}-115-scan-edges-editor.png` });
   await editor.getByRole('button', { name: 'Save edges' }).click();
   await expect(dialog.getByText('Skipped edges: Top 1.5 mm · Left 2 mm.')).toBeVisible();
   await expect(dialog.getByText('Scan area: 208 × 295.5 mm', { exact: false })).toBeVisible();
   await dialog
     .getByText('Skipped edges: Top 1.5 mm · Left 2 mm.')
     .locator('..')
-    .screenshot({ path: `test-results/${info.project.name}-53-scan-edges-saved.png` });
+    .screenshot({ path: `test-results/${info.project.name}-115-scan-edges-saved.png` });
 
   // Edges belong to a paper source; the feeder still uses its whole area.
   await source.selectOption('ADF');
