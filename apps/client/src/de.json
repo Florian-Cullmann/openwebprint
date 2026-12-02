@@ -690,5 +690,14 @@
   "Page for image download": "Seite für Bilddownload",
   "Page {number}": "Seite {number}",
   "Download PNG": "PNG herunterladen",
-  "Download JPEG": "JPEG herunterladen"
+  "Download JPEG": "JPEG herunterladen",
+  "Edit device": "Gerät bearbeiten",
+  "Edit {name}": "{name} bearbeiten",
+  "Remove {name}": "{name} entfernen",
+  "Save changes": "Änderungen speichern",
+  "Device configuration is in progress. Try again when it finishes.": "Das Gerät wird gerade konfiguriert. Versuche es anschließend erneut.",
+  "This device has changed. Reopen the editor to see its current settings.": "Die Geräteeinstellungen wurden geändert. Öffne den Dialog erneut, um die aktuellen Einstellungen zu sehen.",
+  "Demo addresses can only be used in demo mode.": "Demo-Adressen können nur im Demo-Modus verwendet werden.",
+  "This destination is already configured or being added.": "Diese Adresse ist bereits eingerichtet oder wird gerade hinzugefügt.",
+  "The device is in use. Try again when the operation finishes.": "Das Gerät wird gerade verwendet. Versuche es anschließend erneut."
 }

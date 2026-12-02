@@ -13,6 +13,7 @@ import { z } from 'zod';
 import sharp from 'sharp';
 import {
   deviceInputSchema,
+  deviceUpdateSchema,
   printOptionsSchema,
   scanOptionsSchema,
   scanChoiceSchema,
@@ -276,6 +277,11 @@ export async function createApp(
   app.post('/api/devices', async (req, reply) => {
     const result = await workspace.addDevice(deviceInputSchema.parse(req.body));
     return reply.code(201).send(result);
+  });
+  app.put('/api/devices/:id', async (req) => {
+    const { id } = idParam.parse(req.params);
+    const input = deviceUpdateSchema.parse(req.body);
+    return workspace.run((service) => service.updateDevice(id, input));
   });
   app.delete('/api/devices/:id', async (req) => {
     await workspace.run((service) => service.deleteDevice(idParam.parse(req.params).id));

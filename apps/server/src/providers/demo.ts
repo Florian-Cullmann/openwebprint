@@ -36,6 +36,12 @@ export class DemoProvider implements Provider {
     return { devices: demoDevices, warnings: [] };
   }
   async add(input: DeviceInput, id: string): Promise<Device> {
+    const color =
+      input.address === 'demo://epson-printer' ||
+      (input.address !== 'demo://brother-printer' && !input.name.includes('L2750'));
+    return this.configuredDevice(input, id, color);
+  }
+  private configuredDevice(input: DeviceInput, id: string, color: boolean): Device {
     return {
       ...input,
       id,
@@ -45,8 +51,8 @@ export class DemoProvider implements Provider {
       capabilities:
         input.kind === 'printer'
           ? {
-              color: !input.name.includes('L2750'),
-              colorModes: input.name.includes('L2750') ? ['monochrome'] : [...PRINT_COLOR_MODES],
+              color,
+              colorModes: color ? [...PRINT_COLOR_MODES] : ['monochrome'],
               sides: [...PRINT_SIDES],
               media: ['iso_a4_210x297mm', 'na_letter_8.5x11in', 'iso_a5_148x210mm'],
             }
@@ -55,7 +61,11 @@ export class DemoProvider implements Provider {
   }
   async inspect(device: Device) {
     // Rebuild capabilities so devices saved before individual print capability discovery are refreshed too.
-    return this.add(device, device.id);
+    return this.configuredDevice(
+      device,
+      device.id,
+      device.capabilities?.color ?? !device.name.includes('L2750'),
+    );
   }
   async print(_device: Device, _path: string, _title: string, _options: PrintOptions) {
     return `demo-${crypto.randomUUID()}`;

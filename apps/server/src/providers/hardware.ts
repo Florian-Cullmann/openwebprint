@@ -244,7 +244,7 @@ export class HardwareProvider implements Provider {
       }, 4000);
     });
   }
-  async add(input: DeviceInput, id: string): Promise<Device> {
+  async add(input: DeviceInput, id: string, replacing = false): Promise<Device> {
     if (input.kind === 'scanner') {
       const target = validateScanner(input.address);
       // Probe the exact backend before storing it; discovery alone is not a health check.
@@ -265,7 +265,8 @@ export class HardwareProvider implements Provider {
       await this.cups('lpstat', ['-p', queue]);
     } else {
       const uri = validatePrinterUri(input.address);
-      queue = `owp_${id.replaceAll('-', '')}`;
+      // A replacement must never repoint the current queue or one owned by another user.
+      queue = `owp_${(replacing ? randomUUID() : id).replaceAll('-', '')}`;
       await this.cups('lpadmin', [
         '-p',
         queue,
@@ -278,7 +279,7 @@ export class HardwareProvider implements Provider {
         'printer-is-shared=false',
       ]);
     }
-    return this.inspect({
+    const device = await this.inspect({
       ...input,
       id,
       target: queue,
@@ -286,6 +287,12 @@ export class HardwareProvider implements Provider {
       provider: 'cups',
       status: 'unknown',
     });
+    if (replacing && !device.capabilities) {
+      // Only remove the fresh queue we just created, never an imported one.
+      if (!input.address.startsWith('cups://')) await this.cups('lpadmin', ['-x', queue]);
+      throw new AppError(502, 'Unable to retrieve print options. Check the CUPS connection.');
+    }
+    return device;
   }
   async inspect(device: Device): Promise<Device> {
     if (device.kind === 'scanner')
