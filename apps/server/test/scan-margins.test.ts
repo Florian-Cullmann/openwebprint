@@ -13,6 +13,7 @@ import {
 } from '@openwebprint/shared';
 import { DemoProvider } from '../src/providers/demo.js';
 import { HardwareProvider } from '../src/providers/hardware.js';
+import { saneCapabilities } from '../src/providers/sane-capabilities.js';
 import type { AcquisitionOptions } from '../src/providers/types.js';
 import { measureFrame, measuringColor, measuringResolution } from '../src/scan-margins.js';
 import { publicJob, storedScanPages } from '../src/store.js';
@@ -116,9 +117,10 @@ describe('SANE geometry (stubbed command)', () => {
     status: 'unknown',
     location: '',
   };
-  const options =
-    '    --resolution 300|600dpi [300]\n    --mode Color|Gray [Color]\n' +
-    '    -x 5.4..215.9mm [215.9]\n    -y 5.4..296.926mm [296.926]\n';
+  const settings = '    --resolution 300|600dpi [300]\n    --mode Color|Gray [Color]\n';
+  const origin = '    -l 0..210.5mm [0]\n    -t 0..291.526mm [0]\n';
+  const extent = '    -x 5.4..215.9mm [215.9]\n    -y 5.4..296.926mm [296.926]\n';
+  const options = settings + origin + extent;
   function stub(output = options) {
     return vi.fn(async (_tool: string, args: string[]) =>
       args.includes('--all-options') ? output : '',
@@ -143,16 +145,36 @@ describe('SANE geometry (stubbed command)', () => {
     expect(geometry(run).slice(-4)).toEqual(['-x', '215.9', '-y', '296.926']);
     expect(geometry(run)).not.toContain('-l');
   });
-  it('refuses skipped edges when the scan area is unknown', async () => {
-    const run = stub('    --resolution 300dpi [300]\n    --mode Gray [Gray]\n');
-    await expect(
-      new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
+  it('applies edges only where the source reports an adjustable area and origin', async () => {
+    expect(saneCapabilities(options)).toMatchObject({
+      acquisitionArea: area,
+      adjustableOrigin: true,
+    });
+    const cases: [string, string[]][] = [
+      [settings + extent, ['-x', '215.9', '-y', '296.926']], // no -l/-t
+      [
+        settings + '    -l 0..210.5mm [inactive]\n    -t 0..291.526mm [0]\n' + extent,
+        ['-x', '215.9', '-y', '296.926'],
+      ],
+      [
+        settings + '    -l 0..2480pel [0]\n    -t 0..3508pel [0]\n' + extent,
+        ['-x', '215.9', '-y', '296.926'],
+      ],
+      [settings + origin, []], // area unknown: no geometry at all, as without edges
+    ];
+    for (const [output, expected] of cases) {
+      expect(saneCapabilities(output).adjustableOrigin, output).toBeUndefined();
+      const run = stub(output);
+      await new HardwareProvider('localhost:631', run).scan(scanner, '/safe/page.png', {
         resolution: 300,
         color: 'Gray',
-        margins: { ...none, top: 2 },
-      }),
-    ).rejects.toThrow('The scan area of this paper source is unknown');
-    expect(run.mock.calls.every(([, args]) => args.includes('--all-options'))).toBe(true);
+        margins: { ...none, top: 2, left: 1 },
+      });
+      const args = run.mock.calls.find(([, args]) => !args.includes('--all-options'))![1];
+      expect(args, output).not.toContain('-l');
+      expect(args, output).not.toContain('-t');
+      expect(args.slice(args.indexOf('Gray') + 1), output).toEqual(expected);
+    }
   });
 });
 
@@ -251,5 +273,49 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
       source: 'Flatbed',
     });
     expect((await sources('?source=Flatbed')).json<ScanSources>().margins).toEqual(edges);
+  });
+
+  it('neither saves, measures nor applies edges where the source cannot move its origin', async () => {
+    class FixedOrigin extends DemoProvider {
+      async scanSources() {
+        return { ...(await super.scanSources()), adjustableOrigin: false };
+      }
+    }
+    const provider = new FixedOrigin();
+    const scan = vi.spyOn(provider, 'scan');
+    f = await fixture({ provider });
+    const refused = await save({ source: 'Flatbed', margins: edges });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().code).toBe('scan_margins_unsupported');
+    const measured = await f.app.inject({
+      method: 'POST',
+      url: `/api/devices/${scanner().id}/scan-margins/measure`,
+      headers: f.headers,
+      payload: { source: 'Flatbed' },
+    });
+    expect(measured.statusCode).toBe(409);
+    expect(scan).not.toHaveBeenCalled();
+    expect((await save({ source: 'Flatbed', margins: none })).statusCode).toBe(200);
+
+    // Edges saved while the source could skip them are kept, but neither
+    // reported nor applied: the scan uses the whole area, as without them.
+    f.store.set(
+      `scan-margins:demo:${scanner().id}`,
+      JSON.stringify({ version: 1, entries: { '"Flatbed"': edges } }),
+    );
+    expect((await sources('?source=Flatbed')).json<ScanSources>().margins).toBeUndefined();
+    const response = await f.app.inject({
+      method: 'POST',
+      url: '/api/scans',
+      headers: f.headers,
+      payload: {
+        deviceId: scanner().id,
+        options: { resolution: 300, color: 'Color', source: 'Flatbed' },
+      },
+    });
+    expect(response.statusCode, response.body).toBe(202);
+    await f.service.close();
+    const [stored] = storedScanPages(f.service.job(response.json<Job>().id));
+    expect(await sharp(stored.path).metadata()).toMatchObject({ width: 2480, height: 3508 });
   });
 });

@@ -35,6 +35,8 @@ export const MAX_SCAN_PIXELS = 80_000_000;
 export const SCAN_SIZE_ERROR =
   'A scanned page exceeds the 80-megapixel limit. Choose a lower resolution or a smaller scan area on the scanner, refresh scanner settings and try again. Cropping after scanning does not reduce acquisition size.';
 export const SCAN_MARGINS_ERROR = 'The skipped edges leave no area to scan. Reduce them.';
+export const SCAN_MARGINS_UNSUPPORTED =
+  'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.';
 // Edges skipped at acquisition, in mm, for example to keep a flatbed's dark
 // frame out of every page. Applied by the provider as scan geometry.
 export const MAX_SCAN_MARGIN_MM = 10;
@@ -165,6 +167,9 @@ export interface ScanCapabilities {
   // Current source area in mm, explicitly applied by the provider on acquisition.
   // Missing geometry is unknown, never assumed to be A4.
   acquisitionArea?: ScanArea;
+  // True when the provider can also move the scan origin in mm (SANE -l/-t).
+  // Missing means unsupported or unknown.
+  adjustableOrigin?: boolean;
   // Undefined means unknown; [] means no selectable values within application limits.
   resolutions?: ScanResolutions;
   colorModes?: string[];
@@ -175,8 +180,16 @@ export interface ScanSources extends ScanCapabilities {
   sources: { name: string; feeder: boolean }[];
   duplex: boolean;
   warning?: string;
-  // Edges skipped at acquisition for this source; absent when none are configured.
+  // Edges skipped at acquisition for this source; absent when none are configured
+  // or when the source cannot skip edges.
   margins?: ScanMargins;
+}
+// Edges can be skipped, and measured, only where both the area and its origin
+// are adjustable. Otherwise saved edges are kept but not applied.
+export function supportsScanMargins<T extends ScanCapabilities>(
+  capabilities: T,
+): capabilities is T & { acquisitionArea: ScanArea; adjustableOrigin: true } {
+  return !!capabilities.acquisitionArea && capabilities.adjustableOrigin === true;
 }
 // The area left inside the skipped edges; undefined when they leave nothing to scan.
 export function scanAreaWithin(area: ScanArea, margins?: ScanMargins): ScanArea | undefined {

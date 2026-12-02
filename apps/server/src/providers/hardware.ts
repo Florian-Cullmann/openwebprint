@@ -16,6 +16,7 @@ import {
   hasScanMargins,
   scanAreaWithin,
   scanSettingsError,
+  supportsScanMargins,
   type ScanSources,
 } from '@openwebprint/shared';
 import { randomUUID } from 'node:crypto';
@@ -449,12 +450,12 @@ export class HardwareProvider implements Provider {
       throw new AppError(400, 'Choose a document feeder source for batch scanning.');
     const capabilities = await this.scanSources(device, options.source, signal);
     signal?.throwIfAborted();
-    const margins = hasScanMargins(options.margins) ? options.margins : undefined;
-    if (margins && !capabilities.acquisitionArea)
-      throw new AppError(
-        409,
-        'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
-      );
+    // Skipped edges are applied only where the source reports an adjustable
+    // area and origin; otherwise the scan uses the whole area, as without them.
+    const margins =
+      hasScanMargins(options.margins) && supportsScanMargins(capabilities)
+        ? options.margins
+        : undefined;
     const settingsError = scanSettingsError({ ...capabilities, margins }, options);
     if (settingsError) throw new AppError(400, settingsError);
     if (options.source || options.duplex) {

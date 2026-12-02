@@ -6,7 +6,9 @@ import {
   PRINT_COLOR_MODES,
   FALLBACK_SCAN_RESOLUTIONS,
   FALLBACK_SCAN_COLOR_MODES,
+  hasScanMargins,
   scanSettingsError,
+  supportsScanMargins,
 } from '@openwebprint/shared';
 import { AppError } from '../errors.js';
 import type { StoredJob } from '../store.js';
@@ -81,6 +83,7 @@ export class DemoProvider implements Provider {
       ],
       duplex: false,
       acquisitionArea: { widthMm: (1240 * 25.4) / 150, heightMm: (1754 * 25.4) / 150 },
+      adjustableOrigin: true,
       resolutions: [...FALLBACK_SCAN_RESOLUTIONS],
       colorModes: [...FALLBACK_SCAN_COLOR_MODES],
       defaultResolution: 300,
@@ -95,16 +98,17 @@ export class DemoProvider implements Provider {
     signal?: AbortSignal,
   ) {
     signal?.throwIfAborted();
-    const settingsError = scanSettingsError(
-      { ...(await this.scanSources()), margins: options.margins },
-      options,
-    );
+    const capabilities = await this.scanSources();
+    const margins =
+      hasScanMargins(options.margins) && supportsScanMargins(capabilities)
+        ? options.margins
+        : undefined;
+    const settingsError = scanSettingsError({ ...capabilities, margins }, options);
     if (settingsError) throw new AppError(400, settingsError);
     const width = Math.round((1240 * options.resolution) / 150);
     const height = Math.round((1754 * options.resolution) / 150);
     // Skipped edges are left out of the simulated acquisition, as a scanner would.
     const px = (mm = 0) => Math.round((mm * options.resolution) / 25.4);
-    const margins = options.margins;
     const image = await sharp(
       Buffer.from(`<svg width="1240" height="1754" xmlns="http://www.w3.org/2000/svg">
     <rect width="1240" height="1754" fill="#fff"/><rect x="90" y="100" width="50" height="50" rx="10" fill="#24252a"/>

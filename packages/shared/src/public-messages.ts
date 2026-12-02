@@ -67,8 +67,8 @@ export const publicMessages = {
   batch_scanning_requires_a_document_feeder: 'Batch scanning requires a document feeder.',
   the_scanner_does_not_support_the_duplex_option: 'The scanner does not support the duplex option.',
   scan_margins_leave_no_area: 'The skipped edges leave no area to scan. Reduce them.',
-  scan_margins_area_unknown:
-    'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
+  scan_margins_unsupported:
+    'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.',
   scan_margins_measure_too_dark:
     'The measuring scan is too dark. Leave the glass empty with the lid closed, or load one blank white sheet into the feeder, then measure again.',
   scan_margins_measure_dark_edge:

@@ -25,9 +25,11 @@ import type {
 import {
   MAX_SCAN_PAGES,
   SCAN_MARGINS_ERROR,
+  SCAN_MARGINS_UNSUPPORTED,
   hasScanMargins,
   renameScanSchema,
   scanAreaWithin,
+  supportsScanMargins,
   type ScanMargins,
   type ScanSources,
 } from '@openwebprint/shared';
@@ -507,8 +509,10 @@ export class Service {
     const margins = this.savedMargins(device.id)[JSON.stringify(source ?? null)];
     return hasScanMargins(margins) ? margins : undefined;
   }
+  // Saved edges are reported, and applied by the provider, only while the
+  // source can skip them. They are kept, so they return with that ability.
   private withMargins(device: Device, source: string | undefined, sources: ScanSources) {
-    const margins = this.scanMargins(device, source);
+    const margins = supportsScanMargins(sources) && this.scanMargins(device, source);
     return margins ? { ...sources, margins } : sources;
   }
   async setScanMargins(deviceId: string, source: string | undefined, margins: ScanMargins) {
@@ -516,11 +520,7 @@ export class Service {
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
     const sources = await this.scannerCapabilities.get(device, source);
     if (hasScanMargins(margins)) {
-      if (!sources.acquisitionArea)
-        throw new AppError(
-          409,
-          'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
-        );
+      if (!supportsScanMargins(sources)) throw new AppError(409, SCAN_MARGINS_UNSUPPORTED);
       if (!scanAreaWithin(sources.acquisitionArea, margins))
         throw new AppError(400, SCAN_MARGINS_ERROR);
     }
@@ -544,11 +544,7 @@ export class Service {
     let directory: string | undefined;
     try {
       const capabilities = await this.scannerCapabilities.get(device, source);
-      if (!capabilities.acquisitionArea)
-        throw new AppError(
-          409,
-          'The scan area of this paper source is unknown, so its edges cannot be skipped or measured.',
-        );
+      if (!supportsScanMargins(capabilities)) throw new AppError(409, SCAN_MARGINS_UNSUPPORTED);
       directory = await mkdtemp(join(tmpdir(), 'owp-margins-'));
       const path = join(directory, 'page-1.png');
       await this.provider.scan(

@@ -4,6 +4,7 @@ import {
   MAX_SCAN_MARGIN_MM,
   hasScanMargins,
   scanMarginsSchema,
+  supportsScanMargins,
   type ScanMargins,
   type ScanSources,
 } from '@openwebprint/shared';
@@ -48,7 +49,8 @@ export function ScanMarginsControl({
     setError('');
     setMeasured(false);
   }, [deviceId, source]);
-  if (!sources.acquisitionArea) return null;
+  // Hidden where the source cannot move its scan origin; saved edges are not applied there.
+  if (!supportsScanMargins(sources)) return null;
   const margins = sources.margins;
   const mm = (value: number) =>
     new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(value);

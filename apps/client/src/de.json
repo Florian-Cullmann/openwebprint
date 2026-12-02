@@ -705,7 +705,7 @@
   "Save edges": "Ränder speichern",
   "Enter each edge between 0 and {max} mm.": "Gib jeden Rand zwischen 0 und {max} mm ein.",
   "The skipped edges leave no area to scan. Reduce them.": "Die ausgelassenen Ränder lassen keinen Scanbereich übrig. Verkleinere sie.",
-  "The scan area of this paper source is unknown, so its edges cannot be skipped or measured.": "Der Scanbereich dieser Papierquelle ist unbekannt, daher können seine Ränder weder ausgelassen noch gemessen werden.",
+  "This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.": "Diese Papierquelle meldet keinen einstellbaren Scanbereich, daher können ihre Ränder weder ausgelassen noch gemessen werden.",
   "The measuring scan is too dark. Leave the glass empty with the lid closed, or load one blank white sheet into the feeder, then measure again.": "Der Messscan ist zu dunkel. Lass das Vorlagenglas bei geschlossenem Deckel leer oder lege ein leeres weißes Blatt in den Dokumenteneinzug und miss dann erneut.",
   "Something dark covers an edge of the measuring scan. Remove any document, close the lid and measure again.": "Etwas Dunkles bedeckt einen Rand des Messscans. Entferne alle Dokumente, schließe den Deckel und miss erneut."
 }
