@@ -23,8 +23,8 @@ Open source, self-hosted, and built around open standards.
 ## See it in action
 
 One browser workspace for your printers, scanners, and documents. **Self-hosted,
-with no cloud account, telemetry, or subscription.** Available in English and
-German, with desktop/mobile layouts and light/dark themes.
+with no cloud account, telemetry, or subscription.** Available in English,
+German, and Brazilian Portuguese, with desktop/mobile layouts and light/dark themes.
 
 These recordings show the **actual application in demo mode**. Printing and scanning
 are simulated; no physical hardware was used. Clips play once to keep this page

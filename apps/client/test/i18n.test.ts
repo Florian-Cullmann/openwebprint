@@ -11,6 +11,7 @@ import {
   serverMessage,
 } from '../src/i18n.js';
 import de from '../src/de.json';
+import ptBR from '../src/pt-BR.json';
 import {
   publicErrorBody,
   publicMessages,
@@ -26,6 +27,25 @@ describe('language preferences and presentation', () => {
     expect(initialLanguage('invalid', ['fr-FR', 'de-AT', 'en-US'])).toBe('de');
     expect(initialLanguage(null, ['fr-FR'])).toBe('en');
     expect(initialLanguage('constructor', ['toString', 'de-DE'])).toBe('de');
+  });
+  it('selects Brazilian Portuguese for pt-BR and plain pt, but not for other Portuguese variants', () => {
+    expect(initialLanguage(null, ['pt-BR'])).toBe('pt-BR');
+    expect(initialLanguage(null, ['PT-br', 'de-DE'])).toBe('pt-BR');
+    expect(initialLanguage(null, ['pt', 'en-US'])).toBe('pt-BR');
+    expect(initialLanguage(null, ['pt-PT', 'de-DE'])).toBe('de');
+    expect(initialLanguage(null, ['pt-PT', 'pt-AO'])).toBe('en');
+    expect(initialLanguage('pt-BR', ['de-DE'])).toBe('pt-BR');
+    expect(initialLanguage('pt', ['pt-PT'])).toBe('en');
+  });
+  it('formats Brazilian Portuguese with the pt-BR locale', () => {
+    setLanguage('pt-BR');
+    expect(t('Devices')).toBe('Dispositivos');
+    expect(plural('{count} page', '{count} pages', 1)).toBe('1 página');
+    expect(plural('{count} page', '{count} pages', 1234)).toBe('1.234 páginas');
+    expect(formatBytes(1.25 * 1024 * 1024)).toBe('1,25 MB');
+    expect(formatDateTime('2026-10-28T12:00:00Z', { timeZone: 'UTC', dateStyle: 'short' })).toBe(
+      '28/10/2026',
+    );
   });
   it('uses the selected locale for numbers, dates, file sizes, plural forms and safe errors', () => {
     setLanguage('de');
@@ -81,6 +101,9 @@ describe('language preferences and presentation', () => {
     for (const [english, german] of Object.entries(de))
       expect(placeholders(german), english).toEqual(placeholders(english));
     for (const text of Object.values(publicMessages)) expect(de).toHaveProperty(text);
+    // Missing Portuguese phrases fall back to English, so only the placeholders are enforced.
+    for (const [english, portuguese] of Object.entries(ptBR))
+      expect(placeholders(portuguese), english).toEqual(placeholders(english));
   });
 });
 describe('stable public error contract', () => {

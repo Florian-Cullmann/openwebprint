@@ -53,6 +53,8 @@ const text = {
     device: 'Device',
     status: 'Status',
     clearFilters: 'Clear filters',
+    scanTitle: 'Scan',
+    preview: 'Open scan preview:',
   },
   de: {
     welcome: 'Willkommen bei openwebprint',
@@ -103,8 +105,65 @@ const text = {
     device: 'Gerät',
     status: 'Status',
     clearFilters: 'Filter zurücksetzen',
+    scanTitle: 'Scan',
+    preview: 'Scanvorschau öffnen:',
+  },
+  'pt-BR': {
+    welcome: 'Bem-vindo ao openwebprint',
+    demo: 'Testar demonstração',
+    overview: 'Visão geral',
+    navigation: 'Navegação principal',
+    print: 'Imprimir',
+    printTitle: 'Imprimir documento',
+    select: 'Selecionar documento',
+    printStart: 'Iniciar impressão de demonstração',
+    submitted: 'Trabalho enviado',
+    done: 'Concluído',
+    scan: 'Digitalizar',
+    scanStart: 'Iniciar digitalização de demonstração',
+    complete: 'Digitalização concluída',
+    page: '1 página',
+    pages: '2 páginas',
+    another: 'Digitalizar outra página',
+    close: 'Fechar',
+    jobs: 'Trabalhos',
+    allJobs: 'Todos os trabalhos',
+    settings: 'Configurações',
+    categories: 'Categorias de configurações',
+    users: 'Usuários',
+    username: 'Usuário',
+    password: 'Senha',
+    confirm: 'Confirmar senha',
+    addUser: 'Adicionar usuário',
+    signIn: 'Entrar',
+    signOut: 'Sair',
+    wrongPassword: 'Usuário ou senha incorretos.',
+    mode: 'Modo de operação',
+    language: 'Idioma',
+    scans: 'Digitalizações',
+    search: 'Buscar digitalizações',
+    clearSearch: 'Limpar busca',
+    noMatches:
+      'Nenhuma digitalização corresponde à sua busca. Tente outro título ou limpe a busca.',
+    selectScan: 'Selecionar digitalização:',
+    export: 'Exportar digitalizações selecionadas',
+    downloadZip: 'Baixar ZIP',
+    notifications: 'Notificações de trabalhos',
+    rename: 'Renomear digitalização',
+    title: 'Título da digitalização',
+    saveTitle: 'Salvar título',
+    titleSaved: 'Título salvo.',
+    filters: 'Filtrar histórico',
+    device: 'Dispositivo',
+    status: 'Status',
+    clearFilters: 'Limpar filtros',
+    scanTitle: 'Digitalização',
+    preview: 'Abrir prévia da digitalização:',
   },
 };
+const locales = { en: 'en-GB', de: 'de-DE', 'pt-BR': 'pt-BR' } as const;
+// The language button cycles through the registry in this order.
+const nextLanguage = { en: 'de', de: 'pt-BR', 'pt-BR': 'en' } as const;
 async function verifyLayout(page: Page) {
   expect(
     await page.evaluate(
@@ -116,9 +175,9 @@ async function verifyLayout(page: Page) {
     [],
   );
 }
-for (const language of ['en', 'de'] as const) {
+for (const language of ['en', 'de', 'pt-BR'] as const) {
   test.describe(language, () => {
-    test.use({ locale: language === 'de' ? 'de-DE' : 'en-GB' });
+    test.use({ locale: locales[language] });
     test('setup, print, scan, jobs, settings and sign-in use the selected language (demo hardware)', async ({
       page,
     }, info) => {
@@ -172,7 +231,7 @@ for (const language of ['en', 'de'] as const) {
       const snapshot = await (await page.request.get('/api/snapshot')).json();
       const scan = snapshot.jobs.find((job: { kind: string }) => job.kind === 'scan');
       await expect(page.getByRole('table')).toContainText(
-        `Scan · ${new Intl.DateTimeFormat(language === 'de' ? 'de-DE' : 'en-GB', { dateStyle: 'short' }).format(new Date(scan.createdAt))}`,
+        `${labels.scanTitle} · ${new Intl.DateTimeFormat(locales[language], { dateStyle: 'short' }).format(new Date(scan.createdAt))}`,
       );
       await verifyLayout(page);
       // Preserve the newly merged search and ZIP export journey in both languages.
@@ -186,7 +245,7 @@ for (const language of ['en', 'de'] as const) {
       await page.getByRole('button', { name: labels.clearFilters, exact: true }).click();
       await page
         .getByRole('article')
-        .getByRole('button', { name: /^(Open scan preview:|Scanvorschau öffnen:)/ })
+        .getByRole('button', { name: new RegExp(`^${labels.preview}`) })
         .first()
         .click();
       await page.getByRole('button', { name: labels.rename, exact: true }).click();
@@ -245,7 +304,7 @@ for (const language of ['en', 'de'] as const) {
       await page.getByRole('button', { name: labels.signIn, exact: true }).click();
       await expect(page.getByRole('heading', { name: labels.users, exact: true })).toBeVisible();
       // A manual choice overrides the browser locale and survives navigation/reload.
-      const other = language === 'de' ? 'en' : 'de';
+      const other = nextLanguage[language];
       const picker = page.getByRole('button', { name: new RegExp(`^${labels.language}:`) });
       await expect(picker).toHaveText(language.toUpperCase());
       await picker.focus();
