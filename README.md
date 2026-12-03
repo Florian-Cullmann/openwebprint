@@ -62,7 +62,7 @@ or read the [usage guide](docs/usage.md).
 Ready to try it? [Get started below](#quick-start) and choose **Try demo**; no
 printer or scanner is needed. **Hardware mode never falls back to simulation.**
 
-This README describes the current `main` branch. The latest packaged release is **[v0.1.0-beta.3](docs/releases/v0.1.0-beta.3.md)**. Hardware compatibility depends on device protocols and host drivers; see the [hardware guide](docs/hardware.md).
+This README describes the current `main` branch. The latest packaged release is **[v0.1.0-beta.4](docs/releases/v0.1.0-beta.4.md)**. Hardware compatibility depends on device protocols and host drivers; see the [hardware guide](docs/hardware.md).
 
 ## Quick start
 
@@ -73,8 +73,8 @@ This README describes the current `main` branch. The latest packaged release is 
 Paste into Terminal as your normal user, **without sudo**:
 
 ```sh
-curl -fsSL https://github.com/Florian-Cullmann/openwebprint/releases/download/v0.1.0-beta.3/install.sh -o install-openwebprint.sh
-OPENWEBPRINT_VERSION=v0.1.0-beta.3 sh install-openwebprint.sh
+curl -fsSL https://github.com/Florian-Cullmann/openwebprint/releases/download/v0.1.0-beta.4/install.sh -o install-openwebprint.sh
+OPENWEBPRINT_VERSION=v0.1.0-beta.4 sh install-openwebprint.sh
 ```
 
 Open **http://127.0.0.1:3001**, then choose **Try demo** or **Start setup**. The commands pin the published beta explicitly. See the [installation guide](docs/installation.md) for supported OS versions, hardware prerequisites, updates, backups, logs, and uninstall.
