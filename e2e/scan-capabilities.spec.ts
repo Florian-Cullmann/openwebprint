@@ -160,6 +160,44 @@ test('snaps irregular resolutions, reconciles sources and scanners, and submits 
   });
 });
 
+test('selects and submits advertised source names in a translated interface (browser fixtures)', async ({
+  page,
+}, info) => {
+  await setup(page);
+  await page.evaluate(() => localStorage.setItem('owp-language', 'de'));
+  await page.reload();
+  await page.getByRole('button', { name: 'Scannen', exact: true }).first().click();
+  const source = page.getByRole('combobox', { name: 'Papierquelle', exact: true });
+  await expect(source).toBeEnabled();
+  // Only the labels are translated; the scanner knows its sources by their advertised names.
+  await expect(source.locator('option')).toHaveText([
+    'Gerätestandard',
+    'Vorlagenglas',
+    'Dokumenteneinzug',
+  ]);
+  await source.selectOption({ label: 'Dokumenteneinzug' });
+  await expect(source).toHaveValue('ADF');
+  // The ADF fixture's settings (grayscale default), requested with source=ADF.
+  await expect(page.getByRole('radio', { name: 'Graustufen', exact: true })).toBeChecked();
+  await page
+    .getByRole('dialog')
+    .screenshot({ path: `test-results/${info.project.name}-52-scan-source-de.png` });
+  await page.route('**/api/scans', (route) =>
+    route.fulfill({
+      status: 409,
+      json: publicErrorBody('The scanner does not support the selected source.'),
+    }),
+  );
+  const submitted = page.waitForRequest(
+    (request) => request.method() === 'POST' && new URL(request.url()).pathname === '/api/scans',
+  );
+  await page.getByRole('button', { name: 'Demoscan starten', exact: true }).click();
+  expect((await submitted).postDataJSON()).toMatchObject({
+    deviceId: first,
+    options: { source: 'ADF' },
+  });
+});
+
 test('shows single supported values without editable controls and handles fractional and unstepped ranges (browser fixtures)', async ({
   page,
 }) => {
