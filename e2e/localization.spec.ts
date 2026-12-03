@@ -3,6 +3,7 @@ import { PDFDocument } from 'pdf-lib';
 import AxeBuilder from '@axe-core/playwright';
 import { isolatedTest } from './isolated-server';
 const test = isolatedTest();
+test.use({ locale: 'en-GB' });
 
 const text = {
   en: {
@@ -335,8 +336,6 @@ test('synchronizes a language change across tabs without resetting an open print
   context,
 }) => {
   await page.goto('/overview');
-  if ((await page.locator('html').getAttribute('lang')) === 'de')
-    await page.getByRole('button', { name: 'Sprache: DE (Deutsch)', exact: true }).click();
   await page.getByRole('button', { name: 'Try demo', exact: true }).click();
   await page.getByRole('button', { name: 'Print', exact: true }).first().click();
   await page.getByLabel('Copies', { exact: true }).fill('3');
