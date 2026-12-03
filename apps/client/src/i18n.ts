@@ -7,17 +7,27 @@ import {
 } from '@openwebprint/shared';
 import { useSyncExternalStore } from 'react';
 import de from './de.json';
+import ptBR from './pt-BR.json';
 
 // Add languages here; the picker, browser preference detection and formatting use this registry.
 export const languages = {
   en: { name: 'English', locale: 'en-GB', messages: {} as Record<string, string> },
   de: { name: 'Deutsch', locale: 'de-DE', messages: de as Record<string, string> },
+  'pt-BR': {
+    name: 'Português (Brasil)',
+    locale: 'pt-BR',
+    messages: ptBR as Record<string, string>,
+  },
 };
 export type Language = keyof typeof languages;
 export const supportedLanguages = Object.keys(languages) as Language[];
 type Params = Record<string, string | number | boolean | null | undefined>;
 const storageKey = 'owp-language';
 const listeners = new Set<() => void>();
+// Browser language tags that select a language besides its own code. A base code also
+// selects its regional variants (de-AT → de). Plain `pt` means Brazilian Portuguese, while
+// pt-PT and other variants keep the normal fallback, leaving room for European Portuguese.
+const browserTags: Record<string, Language> = { pt: 'pt-BR' };
 
 function isLanguage(value: string | null): value is Language {
   return value !== null && Object.hasOwn(languages, value);
@@ -25,7 +35,11 @@ function isLanguage(value: string | null): value is Language {
 export function initialLanguage(saved: string | null, languages: readonly string[]): Language {
   if (isLanguage(saved)) return saved;
   for (const language of languages) {
-    const base = language.toLowerCase().split('-')[0];
+    const tag = language.toLowerCase();
+    const exact = supportedLanguages.find((code) => code.toLowerCase() === tag);
+    if (exact) return exact;
+    if (Object.hasOwn(browserTags, tag)) return browserTags[tag];
+    const base = tag.split('-')[0];
     if (isLanguage(base)) return base;
   }
   return 'en';
