@@ -1,8 +1,5 @@
 name: Installers
 on:
-  pull_request:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,33 +38,43 @@ jobs:
           OWP_TEST_ALLOW_OS_CHANGES: '1'
       - name: Check shell installer syntax
         run: sh -n install.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer-${{ runner.os }}-${{ runner.arch }}
           path: |
             .local/packages/*.tar.gz
             .local/packages/*.sha256
           if-no-files-found: error
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+  verify-artifact-handoff:
+    name: Verify installer artifact handoff
     needs: package
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - name: Download installers using v4
+        uses: actions/download-artifact@v4
         with:
           pattern: installer-*
-          path: release-assets
+          path: release-assets-v4
           merge-multiple: true
-      - name: Publish versioned installers
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Download installers using v8
+        uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          path: release-assets-v8
+          merge-multiple: true
+      - name: Verify each downloaded platform archive and checksum
+        shell: bash
         run: |
-          cp install.sh release-assets/
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --generate-notes --prerelease --title "openwebprint $GITHUB_REF_NAME"
-          else
-            gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --generate-notes --title "openwebprint $GITHUB_REF_NAME"
-          fi
+          set -euo pipefail
+          for directory in release-assets-v4 release-assets-v8; do
+            (
+              cd "$directory"
+              test "$(find . -type f | wc -l)" -eq 8
+              for platform in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+                archive="openwebprint-$platform.tar.gz"
+                test -s "$archive"
+                test -s "$archive.sha256"
+                sha256sum --check "$archive.sha256"
+              done
+            )
+          done
