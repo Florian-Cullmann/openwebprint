@@ -93,6 +93,9 @@ test('hardware settings runs explicit diagnostics, blocks duplicates and preserv
     fullPage: true,
   });
   await page.getByRole('button', { name: 'Sprache: DE (Deutsch)', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Idioma: PT-BR (Português (Brasil))', exact: true })
+    .click();
   // Snapshot refreshes do not launch more diagnostics.
   await page.request.get('/api/snapshot');
   expect(runs).toBe(1);

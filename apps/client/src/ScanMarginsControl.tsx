@@ -26,6 +26,7 @@ const draftOf = (margins?: ScanMargins) =>
 // example a flatbed's dark frame. Saved on the server and applied to every scan.
 export function ScanMarginsControl({
   deviceId,
+  deviceAddress,
   source,
   sources,
   feeder,
@@ -33,11 +34,12 @@ export function ScanMarginsControl({
   saved,
 }: {
   deviceId: string;
+  deviceAddress: string;
   source: string;
   sources: ScanSources;
   feeder: boolean;
   disabled: boolean;
-  saved: (sources: ScanSources) => void;
+  saved: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(() => draftOf(sources.margins));
@@ -49,13 +51,13 @@ export function ScanMarginsControl({
     setEditing(false);
     setError('');
     setMeasured(undefined);
-  }, [deviceId, source]);
+  }, [deviceId, deviceAddress, source]);
   // Hidden where the source cannot move its scan origin; saved edges are not applied there.
   if (!supportsScanMargins(sources)) return null;
   const margins = sources.margins;
   const mm = (value: number) =>
     new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 1 }).format(value);
-  const body = source ? { source } : {};
+  const body = { deviceAddress, source: source || undefined };
   const path = `/devices/${deviceId}/scan-margins`;
   async function measure() {
     setBusy('measure');
@@ -85,12 +87,11 @@ export function ScanMarginsControl({
     setBusy('save');
     setError('');
     try {
-      saved(
-        await api<ScanSources>(path, {
-          method: 'PUT',
-          body: JSON.stringify({ ...body, margins: parsed.data }),
-        }),
-      );
+      await api(path, {
+        method: 'PUT',
+        body: JSON.stringify({ ...body, margins: parsed.data }),
+      });
+      saved();
       setEditing(false);
       setMeasured(undefined);
     } catch (e) {

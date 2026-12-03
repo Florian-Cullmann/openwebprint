@@ -41,6 +41,15 @@ export const publicMessages = {
   scan_size_exceeded:
     'A scanned page exceeds the 80-megapixel limit. Choose a lower resolution or a smaller scan area on the scanner, refresh scanner settings and try again. Cropping after scanning does not reduce acquisition size.',
   scan_page_damaged: 'A scanned page is incomplete or damaged. Try scanning it again.',
+  device_configuring: 'Device configuration is in progress. Try again when it finishes.',
+  device_settings_changed:
+    'This device has changed. Reopen the editor to see its current settings.',
+  device_address_changed: 'The device address changed. Review the destination and try again.',
+  device_printer_options_unsupported:
+    'The new printer must support a color mode, sides option and paper size used by this app.',
+  device_demo_address: 'Demo addresses can only be used in demo mode.',
+  device_destination_conflict: 'This destination is already configured or being added.',
+  device_operation_active: 'The device is in use. Try again when the operation finishes.',
   device_not_found: 'Device not found.',
   value1_is_not_installed_check_the_hardware_configuration:
     '{value1} is not installed. Check the hardware configuration.',

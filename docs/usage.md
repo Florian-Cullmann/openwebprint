@@ -2,17 +2,25 @@
 
 [Back to the README](../README.md) · [Installation](installation.md) · [Self-hosting](self-hosting.md)
 
-This guide describes the current `main` branch. For the current packaged release, see the [beta.3 release notes](releases/v0.1.0-beta.3.md).
+This guide describes the current `main` branch. For the current packaged release, see the [beta.4 release notes](releases/v0.1.0-beta.4.md).
 
 ## Setup and language
 
 Choose **Try demo** to explore simulated devices, or **Start setup** to connect your own hardware. Demo printing never reaches CUPS, and demo scans are labeled sample documents. Hardware mode never falls back to simulation.
 
-Use the compact **EN / DE** button during setup, sign-in, or normal use to switch between English and German. The preference is saved in this browser; dates, numbers, and plural forms follow the selected language. See the [translation convention](../CONTRIBUTING.md#translations) for detection and fallback rules.
+Use the compact **EN / DE / PT-BR** button during setup, sign-in, or normal use to switch between English, German, and Brazilian Portuguese. The preference is saved in this browser; dates, numbers, and plural forms follow the selected language. See the [translation convention](../CONTRIBUTING.md#translations) for detection and fallback rules.
 
 Setup searches for compatible printers and scanners, lets you choose which to connect (or add one manually), then asks for a writable scan storage folder on the server. You can continue without devices and add them later under **Devices**. Setup progress survives restarts.
 
 To leave the demo, click **Remove demo data** in the banner. This deletes demo devices, jobs, and scan files, waits for running demo operations to finish, and opens real device discovery. Accounts and any existing hardware records are preserved. Existing configured installations keep their current mode when upgrading.
+
+## Editing a device
+
+Under **Devices**, choose the pencil beside a printer or scanner to edit its name, location or address. New jobs use the updated name. Earlier jobs keep their recorded device name, and you can still append pages to scans made with that scanner.
+
+An address change checks the new destination before saving. Wait for active operations to finish. If a print is marked **Unknown status**, check its outcome in CUPS or at the printer. Once verified, you can delete the unconfirmed job in **Jobs** to unblock the address change. Deleting a job also removes its retained document.
+
+An open print dialog asks you to confirm a changed printer address before submitting. If the destination changes while a file is uploading, the upload is rejected so you can review the new address. An open scan dialog reloads the scanner settings when its address changes.
 
 ## Connection interruptions
 

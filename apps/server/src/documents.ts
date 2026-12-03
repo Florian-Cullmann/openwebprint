@@ -1,4 +1,13 @@
-import { PDFDocument, degrees } from 'pdf-lib';
+import {
+  PDFDocument,
+  PDFRawStream,
+  concatTransformationMatrix,
+  degrees,
+  drawObject,
+  popGraphicsState,
+  pushGraphicsState,
+  type PDFPage,
+} from 'pdf-lib';
 import sharp from 'sharp';
 import { readFile, lstat, writeFile } from 'node:fs/promises';
 import type { StoredScanPage } from './store.js';
@@ -74,15 +83,116 @@ export async function normalizeDocument(buffer: Buffer, claimedType: string): Pr
     throw new AppError(422, 'The image is damaged or exceeds 40 megapixels.');
   }
 }
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+interface EmbeddedImage {
+  width: number;
+  height: number;
+  draw(page: PDFPage, x: number, y: number, width: number, height: number): void;
+}
+// PDF accepts PNG image data as is: IDAT is a zlib stream with PNG row
+// filters, which FlateDecode with Predictor 15 reverses. Embedding it this way
+// neither decodes nor recompresses the image. pdf-lib's embedPng does both in
+// JavaScript and keeps the pixels until save, about 20 MB per 200 dpi colour
+// page, which exhausts small servers on feeder batches.
+function pngData(png: Buffer) {
+  if (png.length < 33 || !png.subarray(0, 8).equals(PNG_SIGNATURE)) return;
+  if (png.toString('ascii', 12, 16) !== 'IHDR') return;
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const [bitDepth, colorType, , , interlace] = png.subarray(24, 29);
+  const rgb = colorType === 2 && bitDepth === 8;
+  const grey = colorType === 0 && [1, 2, 4, 8].includes(bitDepth);
+  // Alpha, palettes, 16-bit and interlaced images keep the pdf-lib path.
+  if (!width || !height || interlace !== 0 || (!grey && !rgb)) return;
+  const chunks: Buffer[] = [];
+  let offset = 8;
+  for (;;) {
+    if (offset + 12 > png.length) return;
+    const length = png.readUInt32BE(offset);
+    const type = png.toString('ascii', offset + 4, offset + 8);
+    if (offset + 12 + length > png.length) return;
+    // A colour key is transparency, which DeviceGray/DeviceRGB cannot express.
+    if (type === 'tRNS') return;
+    if (type === 'IDAT') chunks.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += length + 12;
+    if (type === 'IEND') break;
+  }
+  if (!chunks.length) return;
+  return { width, height, bitDepth, colors: rgb ? 3 : 1, chunks };
+}
+function directPng(pdf: PDFDocument, png: Buffer): EmbeddedImage | undefined {
+  const parsed = pngData(png);
+  if (!parsed) return;
+  const { width, height, bitDepth, colors, chunks } = parsed;
+  const image = pdf.context.register(
+    PDFRawStream.of(
+      pdf.context.obj({
+        Type: 'XObject',
+        Subtype: 'Image',
+        Width: width,
+        Height: height,
+        ColorSpace: colors === 3 ? 'DeviceRGB' : 'DeviceGray',
+        BitsPerComponent: bitDepth,
+        Filter: 'FlateDecode',
+        DecodeParms: { Predictor: 15, Colors: colors, BitsPerComponent: bitDepth, Columns: width },
+      }),
+      Buffer.concat(chunks),
+    ),
+  );
+  return {
+    width,
+    height,
+    draw(page, x, y, drawWidth, drawHeight) {
+      const name = page.node.newXObject('Image', image);
+      page.pushOperators(
+        pushGraphicsState(),
+        concatTransformationMatrix(drawWidth, 0, 0, drawHeight, x, y),
+        drawObject(name),
+        popGraphicsState(),
+      );
+    },
+  };
+}
+async function embedPng(pdf: PDFDocument, png: Buffer): Promise<EmbeddedImage> {
+  const direct = directPng(pdf, png);
+  if (direct) return direct;
+  const image = await pdf.embedPng(png);
+  return {
+    width: image.width,
+    height: image.height,
+    draw: (page, x, y, width, height) => page.drawImage(image, { x, y, width, height }),
+  };
+}
 export async function imageToPdf(image: Buffer): Promise<Buffer> {
   const pdf = await PDFDocument.create();
-  const png = await pdf.embedPng(image);
+  const png = await embedPng(pdf, image);
   const page = pdf.addPage([595.28, 841.89]);
   const scale = Math.min(555.28 / png.width, 801.89 / png.height);
   const width = png.width * scale;
   const height = png.height * scale;
-  page.drawImage(png, { x: (595.28 - width) / 2, y: (841.89 - height) / 2, width, height });
+  png.draw(page, (595.28 - width) / 2, (841.89 - height) / 2, width, height);
   return Buffer.from(await pdf.save());
+}
+// Export never rotates pixels (rotation is a page attribute), so an uncropped
+// page can use its stored PNG as is, without decoding its pixels.
+async function storedScanPage(source: StoredScanPage) {
+  if (source.crop) return;
+  try {
+    const image = await readFile(source.path);
+    if (!pngData(image)) return;
+    const { width, height, density } = await sharp(image).metadata();
+    if (!width || !height) return;
+    if (width * height > MAX_SCAN_PIXELS) throw new AppError(422, SCAN_SIZE_ERROR);
+    return {
+      image,
+      originalWidth: width,
+      originalHeight: height,
+      resolution: validResolution(source.resolution) ?? validResolution(density),
+    };
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    // renderScanPage reports unreadable pages with its usual errors.
+  }
 }
 export async function exportScanPages(
   pages: StoredScanPage[],
@@ -92,11 +202,9 @@ export async function exportScanPages(
   try {
     const pdf = await PDFDocument.create();
     for (const [index, source] of pages.entries()) {
-      const { image, originalWidth, originalHeight, resolution } = await renderScanPage(
-        source,
-        false,
-      );
-      const png = await pdf.embedPng(image);
+      const { image, originalWidth, originalHeight, resolution } =
+        (await storedScanPage(source)) ?? (await renderScanPage(source, false));
+      const png = await embedPng(pdf, image);
       // PDF points are 1/72 inch. Unknown legacy DPI retains the old A4 fit;
       // never infer it from job options, which may describe a later append.
       const scale = resolution
@@ -105,7 +213,7 @@ export async function exportScanPages(
       const width = png.width * scale;
       const height = png.height * scale;
       const page = pdf.addPage([width, height]);
-      page.drawImage(png, { x: 0, y: 0, width, height });
+      png.draw(page, 0, 0, width, height);
       page.setRotation(degrees(source.rotation));
       if (index === 0)
         await sharp(image, { limitInputPixels: MAX_SCAN_PIXELS })

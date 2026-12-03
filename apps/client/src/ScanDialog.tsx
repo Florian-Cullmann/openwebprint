@@ -60,6 +60,7 @@ export function ScanDialog({
 }) {
   const scanners = devices.filter((d) => d.kind === 'scanner');
   const [deviceId, setDeviceId] = useState(initial ?? scanners[0]?.id ?? '');
+  const deviceAddress = scanners.find((scanner) => scanner.id === deviceId)?.address;
   const [resolution, setResolution] = useState<ScanOptions['resolution']>(300);
   const [color, setColor] = useState<ScanOptions['color']>('Color');
   const [sources, setSources] = useState<ScanSources>({ sources: [], duplex: false });
@@ -104,7 +105,7 @@ export function ScanDialog({
   const recovery = job?.recovery;
   const locked = busy || running || !!recovery || uncertain;
   const feeder = sources.sources.find((s) => s.name === source)?.feeder;
-  const settingsKey = JSON.stringify([deviceId, source, refreshSettings]);
+  const settingsKey = JSON.stringify([deviceId, deviceAddress, source, refreshSettings]);
   const settingsLoading = !running && (loadingSources || loadedSettings !== settingsKey);
   const resolutions = sources.resolutions ?? FALLBACK_SCAN_RESOLUTIONS;
   const colorModes = sources.colorModes ?? FALLBACK_SCAN_COLOR_MODES;
@@ -134,7 +135,7 @@ export function ScanDialog({
     const controller = new AbortController();
     setSourceError('');
     setLoadingSources(false);
-    if (running || !deviceId || !scanners.some((d) => d.id === deviceId)) return;
+    if (running || !deviceAddress) return;
     setLoadingSources(true);
     const query = new URLSearchParams();
     if (source) query.set('source', source);
@@ -193,7 +194,7 @@ export function ScanDialog({
       alive = false;
       controller.abort();
     };
-  }, [deviceId, source, refreshSettings, running]);
+  }, [deviceId, deviceAddress, source, refreshSettings, running]);
   useEffect(() => {
     setPollError('');
     if (!running || !job) return;
@@ -225,13 +226,15 @@ export function ScanDialog({
     };
   }, [running, job?.id]);
   async function start(batch: boolean) {
-    if (requestActive.current || locked || settingsLoading || invalidSettings) return;
+    if (requestActive.current || locked || !deviceAddress || settingsLoading || invalidSettings)
+      return;
     requestActive.current = true;
     setError('');
     setBusy(true);
     try {
       const next = await post<Job>('/scans', {
         deviceId,
+        deviceAddress,
         jobId: complete ? job!.id : undefined,
         options: {
           resolution,
@@ -252,7 +255,7 @@ export function ScanDialog({
           ? 'The scan submission could not be confirmed. Scanning may already have started. Close this dialog and check Jobs and the scanner before scanning again; another submission could scan or append pages twice.'
           : (e as Error).message,
       );
-      if (unknown) changed();
+      if (unknown || (e instanceof ApiError && e.status === 409)) changed();
     } finally {
       setBusy(false);
       requestActive.current = false;
@@ -729,7 +732,7 @@ export function ScanDialog({
                     >
                       <option value="">{t('Device default')}</option>
                       {sources.sources.map((s) => (
-                        <option key={t(s.name)} value={t(s.name)}>
+                        <option key={s.name} value={s.name}>
                           {t(s.name)}
                         </option>
                       ))}
@@ -784,14 +787,15 @@ export function ScanDialog({
                       )}
                     </p>
                   )}
-                {deviceId && !running && !settingsLoading && (
+                {deviceAddress && !running && !settingsLoading && (
                   <ScanMarginsControl
                     deviceId={deviceId}
+                    deviceAddress={deviceAddress}
                     source={source}
                     sources={sources}
                     feeder={!!feeder}
                     disabled={locked}
-                    saved={setSources}
+                    saved={() => setRefreshSettings((current) => current + 1)}
                   />
                 )}
                 {!running && !settingsLoading && (

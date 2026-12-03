@@ -60,17 +60,23 @@ export const scanOptionsSchema = z.object({
   batch: z.boolean().optional(),
   duplex: z.boolean().optional(),
 });
-export const deviceInputSchema = z.object({
+const deviceSettingsSchema = z.strictObject({
   name: z.string().trim().min(1).max(80),
-  kind: z.enum(['printer', 'scanner']),
   address: z
     .string()
     .trim()
     .min(1)
     .max(512)
     .refine((v) => !/[\x00-\x1f\x7f]/.test(v), 'Invalid device address'),
-  location: z.string().trim().max(80).default(''),
+  location: z.string().trim().max(80),
 });
+export const deviceInputSchema = z.object({
+  ...deviceSettingsSchema.shape,
+  kind: z.enum(['printer', 'scanner']),
+  location: deviceSettingsSchema.shape.location.default(''),
+});
+export const deviceUpdateSchema = deviceSettingsSchema.extend({ previous: deviceSettingsSchema });
+export type DeviceUpdate = z.infer<typeof deviceUpdateSchema>;
 export type Mode = 'demo' | 'hardware';
 export type PrintOptions = z.infer<typeof printOptionsSchema>;
 export type ScanOptions = z.infer<typeof scanOptionsSchema>;

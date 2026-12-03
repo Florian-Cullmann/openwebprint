@@ -15,6 +15,7 @@ import {
   LogOut,
   Moon,
   Plus,
+  Pencil,
   Printer,
   Radar,
   RefreshCw,
@@ -54,7 +55,7 @@ import s from './App.module.css';
 type View = 'overview' | 'devices' | 'jobs' | 'scans' | 'settings';
 type Dialog =
   | { type: 'print' | 'scan'; deviceId?: string; job?: Job }
-  | { type: 'device' }
+  | { type: 'device'; device?: Device }
   | { type: 'document'; job: Job };
 const navigation: { id: View; label: string; icon: typeof Printer }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -173,7 +174,11 @@ export function App() {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
   const refresh = useCallback(async (updateHistory = true) => {
-    if (refreshing.current) return;
+    if (refreshing.current) {
+      if (!updateHistory) return;
+      // User actions need a snapshot taken after the mutation.
+      refreshing.current.abort();
+    }
     const controller = new AbortController();
     refreshing.current = controller;
     try {
@@ -551,6 +556,7 @@ export function App() {
                         key={d.id}
                         device={d}
                         run={() => (d.kind === 'printer' ? openPrint(d.id) : openScan(d.id))}
+                        edit={() => setDialog({ type: 'device', device: d })}
                         remove={() => setDeleting({ device: d })}
                         details
                       />
@@ -959,6 +965,7 @@ export function App() {
       )}
       {dialog?.type === 'device' && (
         <DeviceDialog
+          device={dialog.device}
           devices={devices}
           demo={demo}
           close={() => setDialog(undefined)}
@@ -1021,11 +1028,13 @@ export function App() {
 function DeviceCard({
   device,
   run,
+  edit,
   remove,
   details = false,
 }: {
   device: Device;
   run: () => void;
+  edit?: () => void;
   remove?: () => void;
   details?: boolean;
 }) {
@@ -1063,8 +1072,22 @@ function DeviceCard({
           {device.kind === 'printer' ? t('Print') : t('Scan')}
           <ArrowRight size={15} />
         </button>
+        {edit && (
+          <button
+            className={s.iconButton}
+            aria-label={t('Edit {name}', { name: device.name })}
+            title={t('Edit device')}
+            onClick={edit}
+          >
+            <Pencil size={16} />
+          </button>
+        )}
         {remove && (
-          <button className={s.iconButton} aria-label={`${device.name} entfernen`} onClick={remove}>
+          <button
+            className={s.iconButton}
+            aria-label={t('Remove {name}', { name: device.name })}
+            onClick={remove}
+          >
             <Trash2 size={16} />
           </button>
         )}

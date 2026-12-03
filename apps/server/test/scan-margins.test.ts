@@ -306,6 +306,13 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
       headers: f!.headers,
       payload,
     });
+  const measure = (payload: Record<string, unknown>) =>
+    f!.app.inject({
+      method: 'POST',
+      url: `/api/devices/${scanner().id}/scan-margins/measure`,
+      headers: f!.headers,
+      payload,
+    });
   const edges = { top: 1.5, left: 2, right: 0, bottom: 0 };
 
   it('saves edges for one source only, applies them to its scans, and clears them', async () => {
@@ -362,6 +369,34 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
     expect(f.store.setting(`scan-margins:demo:${id}`)).toBeUndefined();
   });
 
+  it('keeps edges after a rename, resets them after a destination change and rejects the old address', async () => {
+    const provider = new DemoProvider();
+    const scan = vi.spyOn(provider, 'scan');
+    f = await fixture({ provider });
+    const { id, address, name, location } = scanner();
+    expect((await save({ deviceAddress: address, margins: edges })).statusCode).toBe(200);
+    await f.service.updateDevice(id, {
+      name: 'Renamed scanner',
+      location,
+      address,
+      previous: { name, location, address },
+    });
+    expect((await sources()).json<ScanSources>().margins).toEqual(edges);
+
+    await f.service.updateDevice(id, {
+      name: 'Renamed scanner',
+      location,
+      address: 'demo://new-scanner',
+      previous: { name: 'Renamed scanner', location, address },
+    });
+    expect((await sources()).json<ScanSources>().margins).toBeUndefined();
+    expect((await save({ deviceAddress: address, margins: edges })).json().code).toBe(
+      'device_address_changed',
+    );
+    expect((await measure({ deviceAddress: address })).json().code).toBe('device_address_changed');
+    expect(scan).not.toHaveBeenCalled();
+  });
+
   it('simulates a measuring strip inside the edges', async () => {
     f = await fixture();
     const folder = await mkdtemp(join(tmpdir(), 'owp-strip-'));
@@ -385,12 +420,7 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
     const scan = vi.spyOn(provider, 'scan');
     f = await fixture({ provider });
     await save({ source: 'Flatbed', margins: edges });
-    const measured = await f.app.inject({
-      method: 'POST',
-      url: `/api/devices/${scanner().id}/scan-margins/measure`,
-      headers: f.headers,
-      payload: { source: 'Flatbed' },
-    });
+    const measured = await measure({ source: 'Flatbed' });
     expect(measured.statusCode, measured.body).toBe(200);
     // The demo page has no frame: white paper all the way to its edges.
     expect(measured.json()).toEqual({ margins: none, checked: false, raised: false });
@@ -414,12 +444,7 @@ describe('saved edges per scanner and paper source (demo provider)', () => {
     const refused = await save({ source: 'Flatbed', margins: edges });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().code).toBe('scan_margins_unsupported');
-    const measured = await f.app.inject({
-      method: 'POST',
-      url: `/api/devices/${scanner().id}/scan-margins/measure`,
-      headers: f.headers,
-      payload: { source: 'Flatbed' },
-    });
+    const measured = await measure({ source: 'Flatbed' });
     expect(measured.statusCode).toBe(409);
     expect(scan).not.toHaveBeenCalled();
     expect((await save({ source: 'Flatbed', margins: none })).statusCode).toBe(200);
