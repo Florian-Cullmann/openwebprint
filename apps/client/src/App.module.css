@@ -742,6 +742,9 @@
   font-size: 12px !important;
   line-height: 1.7;
 }
+.error code {
+  overflow-wrap: anywhere;
+}
 .errorBanner {
   display: flex;
   align-items: center;

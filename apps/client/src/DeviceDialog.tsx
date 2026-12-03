@@ -2,7 +2,7 @@ import { t, plural } from './i18n';
 import { useState, type FormEvent } from 'react';
 import { Check, Plus, Radar, ArrowLeft, Printer, ScanLine, AlertCircle } from 'lucide-react';
 import type { Device, DeviceInput, DiscoveryResult } from '@openwebprint/shared';
-import { post } from './api';
+import { api, post } from './api';
 import { Modal, Spinner } from './ui';
 import s from './App.module.css';
 export function DeviceDialog({
@@ -11,19 +11,21 @@ export function DeviceDialog({
   close,
   changed,
   onlyKind,
+  device,
 }: {
   devices: Device[];
   demo: boolean;
   close: () => void;
   changed: () => void;
   onlyKind?: DeviceInput['kind'];
+  device?: Device;
 }) {
-  const [tab, setTab] = useState<'discover' | 'manual'>('discover');
+  const [tab, setTab] = useState<'discover' | 'manual'>(device ? 'manual' : 'discover');
   const [result, setResult] = useState<DiscoveryResult>();
   const [busy, setBusy] = useState(false);
-  const [adding, setAdding] = useState('');
+  const [saving, setSaving] = useState('');
   const [error, setError] = useState('');
-  const [kind, setKind] = useState<DeviceInput['kind']>(onlyKind ?? 'printer');
+  const [kind, setKind] = useState<DeviceInput['kind']>(device?.kind ?? onlyKind ?? 'printer');
   const [added, setAdded] = useState<string[]>([]);
   async function discover() {
     setBusy(true);
@@ -36,56 +38,71 @@ export function DeviceDialog({
       setBusy(false);
     }
   }
-  async function add(input: DeviceInput) {
-    setAdding(input.address);
+  async function save({ kind, ...settings }: DeviceInput) {
+    setSaving(settings.address);
     setError('');
     try {
-      await post('/devices', input);
-      setAdded((a) => [...a, input.address]);
+      if (device) {
+        const { name, location, address } = device;
+        await api(`/devices/${device.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ ...settings, previous: { name, location, address } }),
+        });
+      } else {
+        await post('/devices', { ...settings, kind });
+        setAdded((current) => [...current, settings.address]);
+      }
       changed();
       if (tab === 'manual') close();
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setAdding('');
+      setSaving('');
     }
   }
   function manual(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
-    void add({
-      name: String(data.get('name')),
+    void save({
       kind,
+      name: String(data.get('name')),
       address: String(data.get('address')),
       location: String(data.get('location')),
     });
   }
   return (
     <Modal
-      title={t('Add device')}
+      title={device ? t('Edit device') : t('Add device')}
       subtitle={
-        demo
-          ? t('Only simulated devices are available in demo mode.')
-          : t('Printers and scanners compatible with CUPS or SANE.')
+        device
+          ? device.name
+          : demo
+            ? t('Only simulated devices are available in demo mode.')
+            : t('Printers and scanners compatible with CUPS or SANE.')
       }
       close={() => {
-        if (!adding) close();
+        if (!saving) close();
       }}
     >
       <div className={s.modalBody}>
-        <div className={s.tabs}>
-          <button
-            className={tab === 'discover' ? s.activeTab : ''}
-            onClick={() => setTab('discover')}
-          >
-            <Radar size={16} />
-            {t('Discover devices')}
-          </button>
-          <button className={tab === 'manual' ? s.activeTab : ''} onClick={() => setTab('manual')}>
-            <Plus size={16} />
-            {t('Add manually')}
-          </button>
-        </div>
+        {!device && (
+          <div className={s.tabs}>
+            <button
+              className={tab === 'discover' ? s.activeTab : ''}
+              onClick={() => setTab('discover')}
+            >
+              <Radar size={16} />
+              {t('Discover devices')}
+            </button>
+            <button
+              className={tab === 'manual' ? s.activeTab : ''}
+              onClick={() => setTab('manual')}
+            >
+              <Plus size={16} />
+              {t('Add manually')}
+            </button>
+          </div>
+        )}
         {error && (
           <p className={s.error} role="alert">
             {t(error)}
@@ -105,7 +122,7 @@ export function DeviceDialog({
               </p>
               <button
                 className={s.primary}
-                disabled={busy || !!adding}
+                disabled={busy || !!saving}
                 onClick={() => void discover()}
               >
                 {busy ? <Spinner /> : <Radar size={17} />}{' '}
@@ -140,10 +157,10 @@ export function DeviceDialog({
                         </div>
                         <button
                           className={s.secondary}
-                          disabled={exists || !!adding}
-                          onClick={() => void add(d)}
+                          disabled={exists || !!saving}
+                          onClick={() => void save(d)}
                         >
-                          {adding === d.address ? (
+                          {saving === d.address ? (
                             <Spinner />
                           ) : exists ? (
                             <Check size={16} />
@@ -174,7 +191,7 @@ export function DeviceDialog({
                 {t('Device type')}
                 <select
                   value={kind}
-                  disabled={!!onlyKind}
+                  disabled={!!onlyKind || !!device}
                   onChange={(e) => setKind(e.target.value as DeviceInput['kind'])}
                 >
                   <option value="printer">{t('Printer')}</option>
@@ -185,6 +202,8 @@ export function DeviceDialog({
                 {t('Name')}
                 <input
                   name="name"
+                  defaultValue={device?.name}
+                  disabled={!!saving}
                   required
                   maxLength={80}
                   placeholder={t('Brother in the study')}
@@ -199,6 +218,8 @@ export function DeviceDialog({
                   : t('SANE device ID')}
               <input
                 name="address"
+                defaultValue={device?.address}
+                disabled={!!saving}
                 required
                 maxLength={512}
                 placeholder={
@@ -212,7 +233,13 @@ export function DeviceDialog({
             </label>
             <label>
               {t('Location')} <span className={s.optional}>{t('optional')}</span>
-              <input name="location" maxLength={80} placeholder={t('e.g. Study')} />
+              <input
+                name="location"
+                defaultValue={device?.location}
+                disabled={!!saving}
+                maxLength={80}
+                placeholder={t('e.g. Study')}
+              />
             </label>
             <p className={s.small}>
               {demo
@@ -226,13 +253,18 @@ export function DeviceDialog({
                     )}
             </p>
             <div className={s.modalActions}>
-              <button type="button" className={s.secondary} onClick={() => setTab('discover')}>
-                <ArrowLeft size={16} />
-                {t('Back')}
+              <button
+                type="button"
+                className={s.secondary}
+                disabled={!!saving}
+                onClick={() => (device ? close() : setTab('discover'))}
+              >
+                {!device && <ArrowLeft size={16} />}
+                {device ? t('Cancel') : t('Back')}
               </button>
-              <button className={s.primary} disabled={!!adding}>
-                {adding ? <Spinner /> : <Plus size={16} />}
-                {t('Add device')}
+              <button className={s.primary} disabled={!!saving}>
+                {saving ? <Spinner /> : device ? <Check size={16} /> : <Plus size={16} />}
+                {device ? t('Save changes') : t('Add device')}
               </button>
             </div>
           </form>

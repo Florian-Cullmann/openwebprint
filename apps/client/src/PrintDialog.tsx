@@ -40,7 +40,11 @@ export function PrintDialog({
   source?: Job;
 }) {
   const printers = devices.filter((d) => d.kind === 'printer');
-  const [deviceId, setDeviceId] = useState(initial ?? printers[0]?.id ?? '');
+  const [selection, setSelection] = useState(() => {
+    const id = initial ?? printers[0]?.id ?? '';
+    return { id, address: printers.find((printer) => printer.id === id)?.address };
+  });
+  const deviceId = selection.id;
   const [file, setFile] = useState<File>();
   const [preview, setPreview] = useState<Uint8Array>();
   const [pageCount, setPageCount] = useState<number>();
@@ -53,6 +57,7 @@ export function PrintDialog({
   const [dragging, setDragging] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const device = printers.find((d) => d.id === deviceId);
+  const addressChanged = !!device && device.address !== selection.address;
   const supportedColorModes = device?.capabilities?.colorModes;
   const supportedSides = device?.capabilities?.sides;
   const [options, setOptions] = useState<PrintOptions>({
@@ -134,6 +139,10 @@ export function PrintDialog({
     setPreview(undefined);
     setPageCount(undefined);
   }
+  function selectPrinter(id: string) {
+    setSelection({ id, address: printers.find((printer) => printer.id === id)?.address });
+    setError('');
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (
@@ -141,6 +150,7 @@ export function PrintDialog({
       uncertain ||
       !hasDocument ||
       !device ||
+      addressChanged ||
       !preview ||
       previewing ||
       !validColor ||
@@ -154,12 +164,14 @@ export function PrintDialog({
     setError('');
     const data = new FormData();
     data.set('deviceId', device.id);
+    data.set('deviceAddress', device.address);
     data.set('options', JSON.stringify(options));
     if (file) data.set('file', file);
     try {
       const job = source
         ? await post<Job>(`/jobs/${source.id}/print`, {
             deviceId: device.id,
+            deviceAddress: device.address,
             options,
             revision: source.scanRevision,
           })
@@ -168,6 +180,7 @@ export function PrintDialog({
       started(job);
       changed();
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) changed();
       const unknown = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
       setUncertain(unknown);
       setError(
@@ -309,7 +322,7 @@ export function PrintDialog({
                 {t('Printer')}
                 <select
                   value={deviceId}
-                  onChange={(e) => setDeviceId(e.target.value)}
+                  onChange={(e) => selectPrinter(e.target.value)}
                   required
                   disabled={busy}
                 >
@@ -323,6 +336,22 @@ export function PrintDialog({
                   ))}
                 </select>
               </label>
+              {addressChanged && (
+                <div>
+                  <p role="alert" className={s.error}>
+                    {t('The printer address changed. Confirm the new destination before printing.')}{' '}
+                    <code>{device.address}</code>
+                  </p>
+                  <button
+                    type="button"
+                    className={s.secondary}
+                    disabled={busy}
+                    onClick={() => selectPrinter(device.id)}
+                  >
+                    {t('Use updated printer')}
+                  </button>
+                </div>
+              )}
               {hasDocument && (
                 <div className={s.pageSelection}>
                   <div className={s.formGrid}>
@@ -527,6 +556,7 @@ export function PrintDialog({
                 busy ||
                 uncertain ||
                 !hasDocument ||
+                addressChanged ||
                 device?.status === 'offline' ||
                 !preview ||
                 previewing ||

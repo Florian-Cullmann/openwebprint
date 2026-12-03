@@ -14,6 +14,14 @@ Setup searches for compatible printers and scanners, lets you choose which to co
 
 To leave the demo, click **Remove demo data** in the banner. This deletes demo devices, jobs, and scan files, waits for running demo operations to finish, and opens real device discovery. Accounts and any existing hardware records are preserved. Existing configured installations keep their current mode when upgrading.
 
+## Editing a device
+
+Under **Devices**, choose the pencil beside a printer or scanner to edit its name, location or address. New jobs use the updated name. Earlier jobs keep their recorded device name, and you can still append pages to scans made with that scanner.
+
+An address change checks the new destination before saving. Wait for active operations to finish. If a print is marked **Unknown status**, check its outcome in CUPS or at the printer. Once verified, you can delete the unconfirmed job in **Jobs** to unblock the address change. Deleting a job also removes its retained document.
+
+An open print dialog asks you to confirm a changed printer address before submitting. If the destination changes while a file is uploading, the upload is rejected so you can review the new address. An open scan dialog reloads the scanner settings when its address changes.
+
 ## Connection interruptions
 
 Status reads stop waiting after 30 seconds, including when a response starts but never finishes. Overview, job history, and active scan polling show a connection message and resume automatically when a later read succeeds. Print and scan submissions are never automatically repeated.

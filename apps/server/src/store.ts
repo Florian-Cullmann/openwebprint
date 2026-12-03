@@ -114,7 +114,9 @@ export class Store {
   }
   putDevice(device: Device) {
     this.db
-      .prepare('INSERT OR REPLACE INTO devices VALUES (?, ?, ?)')
+      .prepare(
+        'INSERT INTO devices (id, mode, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode, data=excluded.data',
+      )
       .run(device.id, device.mode, JSON.stringify(device));
   }
   deleteDevice(id: string, mode: Mode) {

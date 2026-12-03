@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type {
   Device,
   DeviceInput,
+  DeviceUpdate,
   JobPage,
   Mode,
   PrintOptions,
@@ -37,6 +38,15 @@ import { ScanExports } from './scan-export.js';
 
 const terminal = new Set(['completed', 'canceled', 'failed']);
 const DEVICE_STATUS_TTL = 5000;
+// CUPS queue names and IPP hosts are case-insensitive. SANE IDs and IPP paths are opaque.
+function destinationKey({ kind, address }: DeviceInput) {
+  if (kind === 'printer' && address.startsWith('cups://')) return address.toLowerCase();
+  if (kind === 'printer' && /^ipps?:\/\//i.test(address) && URL.canParse(address)) {
+    const url = new URL(address);
+    return `${url.protocol}//${url.hostname.toLowerCase()}:${url.port || '631'}${url.pathname || '/'}`;
+  }
+  return address;
+}
 // Version the key when the thumbnail format changes. Original page paths
 // are immutable; document revision/order must not invalidate unchanged pages.
 function thumbnailName(page: StoredScanPage) {
@@ -66,6 +76,8 @@ export class Service {
   readonly filesDir: string;
   private tasks = new Set<Promise<void>>();
   private activeJobs = new Set<string>();
+  private configuring = new Map<string, Set<string>>(); // Device ID -> reserved destinations.
+  private deviceUsers = new Map<string, number>();
   private activeScanners = new Set<string>();
   private activeScans = new Map<string, { controller: AbortController; task: Promise<void> }>();
   private polling?: Promise<void>;
@@ -226,27 +238,115 @@ export class Service {
     if (!device) throw missingDevice();
     return device;
   }
+  private assertNotConfiguring(id: string) {
+    if (this.configuring.has(id))
+      throw new AppError(409, 'Device configuration is in progress. Try again when it finishes.');
+  }
+  // Cover asynchronous preflight too, before a print has a persisted job to lock it.
+  private async useDevice<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    this.assertNotConfiguring(id);
+    this.deviceUsers.set(id, (this.deviceUsers.get(id) ?? 0) + 1);
+    try {
+      return await operation();
+    } finally {
+      const remaining = this.deviceUsers.get(id)! - 1;
+      if (remaining) this.deviceUsers.set(id, remaining);
+      else this.deviceUsers.delete(id);
+    }
+  }
   async addDevice(input: DeviceInput) {
     const existing = this.store.devices(this.mode).find((d) => d.address === input.address);
     if (existing) {
-      if (existing.kind === 'scanner') await this.scannerCapabilities.warm(existing);
+      this.assertNotConfiguring(existing.id);
+      if (existing.kind === 'scanner')
+        await this.useDevice(existing.id, () => this.scannerCapabilities.warm(existing));
       return existing;
     }
+    return this.configureDestination(input, randomUUID(), false);
+  }
+  async updateDevice(id: string, { previous, name, location, address }: DeviceUpdate) {
+    const device = this.device(id);
+    this.assertNotConfiguring(id);
+    if (
+      previous.name !== device.name ||
+      previous.location !== device.location ||
+      previous.address !== device.address
+    )
+      throw new AppError(
+        409,
+        'This device has changed. Reopen the editor to see its current settings.',
+      );
+    if (device.address !== address) {
+      this.assertDestinationIdle(id);
+      return this.configureDestination({ name, location, address, kind: device.kind }, id, true);
+    }
+    const updated = { ...device, name, location };
+    this.store.putDevice(updated);
+    this.deviceCache = undefined;
+    return updated;
+  }
+  private async configureDestination(input: DeviceInput, id: string, replacing: boolean) {
     if (this.mode === 'demo' && !input.address.startsWith('demo://'))
       throw new AppError(
         400,
         'Only demo:// devices are allowed in demo mode. Remove demo data and start setup to use real devices.',
       );
-    const device = await this.provider.add(input, randomUUID());
-    this.store.putDevice(device);
-    this.deviceCache = undefined;
-    if (device.kind === 'scanner') await this.scannerCapabilities.warm(device);
-    return device;
+    if (this.mode === 'hardware' && input.address.startsWith('demo://'))
+      throw new AppError(400, 'Demo addresses can only be used in demo mode.');
+    const key = destinationKey(input);
+    this.assertDestinationAvailable(key, id);
+    const destinations = new Set([key]);
+    this.configuring.set(id, destinations);
+    try {
+      const device = await this.provider.add(input, id, {
+        replacing,
+        reserveQueue: (queue) => {
+          const alias = `cups://${queue.toLowerCase()}`;
+          this.assertDestinationAvailable(alias, id);
+          destinations.add(alias);
+        },
+      });
+      this.store.putDevice(device);
+      this.deviceCache = undefined;
+      if (device.kind === 'scanner') {
+        if (replacing) this.scannerCapabilities.invalidate(id);
+        await this.scannerCapabilities.warm(device);
+      }
+      return device;
+    } finally {
+      this.configuring.delete(id);
+    }
+  }
+  private assertDestinationAvailable(key: string, id: string) {
+    const configured = this.store
+      .devices(this.mode)
+      .some(
+        (other) =>
+          other.id !== id &&
+          (destinationKey(other) === key ||
+            (other.provider === 'cups' &&
+              other.target &&
+              key === `cups://${other.target.toLowerCase()}`)),
+      );
+    const reserved = [...this.configuring].some(
+      ([owner, destinations]) => owner !== id && destinations.has(key),
+    );
+    if (configured || reserved)
+      throw new AppError(409, 'This destination is already configured or being added.');
+  }
+  private assertDestinationIdle(id: string) {
+    if (this.deviceUsers.has(id) || this.activeScanners.has(id))
+      throw new AppError(409, 'The device is in use. Try again when the operation finishes.');
+    this.assertNoActiveDeviceJobs(id);
+  }
+  private assertNoActiveDeviceJobs(id: string) {
+    if (this.store.jobPage(this.mode, { deviceId: id, filter: 'active', limit: 1 }).length)
+      throw new AppError(409, 'This device still has active or unconfirmed jobs.');
   }
   deleteDevice(id: string) {
     this.device(id);
-    if (this.store.jobs(this.mode).some((j) => j.deviceId === id && !terminal.has(j.status)))
-      throw new AppError(409, 'This device still has active or unconfirmed jobs.');
+    this.assertNotConfiguring(id);
+    this.assertNoActiveDeviceJobs(id);
     this.store.deleteDevice(id, this.mode);
     this.scannerCapabilities.invalidate(id);
     this.deviceCache = undefined;
@@ -345,8 +445,27 @@ export class Service {
       hasFile: false,
     };
   }
-  async print(deviceId: string, data: Buffer, mime: string, name: string, options: PrintOptions) {
-    return this.submitPrint(deviceId, () => normalizeDocument(data, mime), name, options);
+  private assertDeviceAddress(device: Device, expectedAddress?: string | null) {
+    if (expectedAddress !== undefined && expectedAddress !== device.address)
+      throw new AppError(409, 'The device address changed. Review the destination and try again.');
+  }
+  async print(
+    deviceId: string,
+    data: Buffer,
+    mime: string,
+    name: string,
+    options: PrintOptions,
+    expectedAddress?: string | null,
+  ) {
+    return this.useDevice(deviceId, () =>
+      this.submitPrint(
+        deviceId,
+        () => normalizeDocument(data, mime),
+        name,
+        options,
+        expectedAddress,
+      ),
+    );
   }
   async document(id: string, revision?: string) {
     const job = this.availableJob(id);
@@ -374,7 +493,13 @@ export class Service {
       );
     }
   }
-  async printSaved(id: string, deviceId: string, options: PrintOptions, revision?: string) {
+  async printSaved(
+    id: string,
+    deviceId: string,
+    options: PrintOptions,
+    revision?: string,
+    expectedAddress?: string,
+  ) {
     const source = this.store.job(id, this.mode);
     if (!source)
       throw new AppError(
@@ -390,16 +515,19 @@ export class Service {
       );
     // Read a private snapshot before awaiting printer inspection. Deletion/expiration may
     // then remove the source, but can neither alter this submission nor resurrect it.
-    const data = await this.document(id, revision);
-    // Retained PDFs were already normalized or exported internally; the upload
-    // size limit must not prevent printing a larger, server-generated scan.
-    return this.submitPrint(deviceId, async () => data, source.title, options);
+    return this.useDevice(deviceId, async () => {
+      const data = await this.document(id, revision);
+      // Retained PDFs were already normalized or exported internally; the upload
+      // size limit must not prevent printing a larger, server-generated scan.
+      return this.submitPrint(deviceId, async () => data, source.title, options, expectedAddress);
+    });
   }
   private async submitPrint(
     deviceId: string,
     document: () => Promise<Buffer>,
     name: string,
     options: PrintOptions,
+    expectedAddress?: string | null,
   ) {
     let device = this.store.device(deviceId, this.mode);
     if (!device)
@@ -408,6 +536,7 @@ export class Service {
         'This printer is no longer available. Select another printer or add one on the Devices page.',
       );
     if (device.kind !== 'printer') throw new AppError(400, 'The selected device is not a printer.');
+    this.assertDeviceAddress(device, expectedAddress);
     device = await this.provider.inspect(device);
     if (device.status === 'offline')
       throw new AppError(
@@ -464,11 +593,13 @@ export class Service {
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
     if (this.activeScanners.has(deviceId))
       throw new AppError(409, 'This scanner is already in use.');
-    return this.scannerCapabilities.get(device, source, refresh);
+    return this.useDevice(deviceId, () => this.scannerCapabilities.get(device, source, refresh));
   }
-  scan(deviceId: string, options: ScanOptions, jobId?: string) {
+  scan(deviceId: string, options: ScanOptions, jobId?: string, expectedAddress?: string) {
+    this.assertNotConfiguring(deviceId);
     const device = this.device(deviceId);
     if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
+    this.assertDeviceAddress(device, expectedAddress);
     if (this.activeScanners.has(deviceId))
       throw new AppError(409, 'This scanner is already in use.');
     const job = jobId
