@@ -34,6 +34,17 @@ export const MAX_SCAN_RESOLUTION = 9600;
 export const MAX_SCAN_PIXELS = 80_000_000;
 export const SCAN_SIZE_ERROR =
   'A scanned page exceeds the 80-megapixel limit. Choose a lower resolution or a smaller scan area on the scanner, refresh scanner settings and try again. Cropping after scanning does not reduce acquisition size.';
+export const SCAN_MARGINS_ERROR = 'The skipped edges leave no area to scan. Reduce them.';
+export const SCAN_MARGINS_UNSUPPORTED =
+  'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.';
+// Edges skipped at acquisition, in mm, for example to keep a flatbed's dark
+// frame out of every page. Applied by the provider as scan geometry.
+export const MAX_SCAN_MARGIN_MM = 10;
+const scanMarginMm = z.number().min(0).max(MAX_SCAN_MARGIN_MM);
+export const scanMarginsSchema = z
+  .object({ top: scanMarginMm, left: scanMarginMm, right: scanMarginMm, bottom: scanMarginMm })
+  .strict();
+export type ScanMargins = z.infer<typeof scanMarginsSchema>;
 export const FALLBACK_SCAN_RESOLUTIONS = [150, 300, 600];
 export const FALLBACK_SCAN_COLOR_MODES = ['Color', 'Gray'];
 export const scanChoiceSchema = z
@@ -162,6 +173,9 @@ export interface ScanCapabilities {
   // Current source area in mm, explicitly applied by the provider on acquisition.
   // Missing geometry is unknown, never assumed to be A4.
   acquisitionArea?: ScanArea;
+  // True when the provider can also move the scan origin in mm (SANE -l/-t).
+  // Missing means unsupported or unknown.
+  adjustableOrigin?: boolean;
   // Undefined means unknown; [] means no selectable values within application limits.
   resolutions?: ScanResolutions;
   colorModes?: string[];
@@ -172,6 +186,26 @@ export interface ScanSources extends ScanCapabilities {
   sources: { name: string; feeder: boolean }[];
   duplex: boolean;
   warning?: string;
+  // Edges skipped at acquisition for this source; absent when none are configured
+  // or when the source cannot skip edges.
+  margins?: ScanMargins;
+}
+// Edges can be skipped, and measured, only where both the area and its origin
+// are adjustable. Otherwise saved edges are kept but not applied.
+export function supportsScanMargins<T extends ScanCapabilities>(
+  capabilities: T,
+): capabilities is T & { acquisitionArea: ScanArea; adjustableOrigin: true } {
+  return !!capabilities.acquisitionArea && capabilities.adjustableOrigin === true;
+}
+// The area left inside the skipped edges; undefined when they leave nothing to scan.
+export function scanAreaWithin(area: ScanArea, margins?: ScanMargins): ScanArea | undefined {
+  if (!margins) return area;
+  const widthMm = area.widthMm - margins.left - margins.right;
+  const heightMm = area.heightMm - margins.top - margins.bottom;
+  return widthMm > 0 && heightMm > 0 ? { widthMm, heightMm } : undefined;
+}
+export function hasScanMargins(margins?: ScanMargins): margins is ScanMargins {
+  return !!margins && Object.values(margins).some((mm) => mm > 0);
 }
 export function supportsScanResolution(resolutions: ScanResolutions, value: number): boolean {
   if (!Number.isFinite(value) || value < 1 || value > MAX_SCAN_RESOLUTION) return false;
@@ -181,7 +215,10 @@ export function supportsScanResolution(resolutions: ScanResolutions, value: numb
   const steps = (value - resolutions.min) / resolutions.step;
   return Math.abs(steps - Math.round(steps)) < 0.00001;
 }
-export function scanSettingsError(capabilities: ScanCapabilities, options: ScanOptions) {
+export function scanSettingsError(
+  capabilities: ScanCapabilities & { margins?: ScanMargins },
+  options: ScanOptions,
+) {
   if (
     !supportsScanResolution(
       capabilities.resolutions ?? FALLBACK_SCAN_RESOLUTIONS,
@@ -191,11 +228,11 @@ export function scanSettingsError(capabilities: ScanCapabilities, options: ScanO
     return capabilities.resolutions === undefined
       ? 'Scanner resolutions are unknown. Choose a fallback resolution (150, 300 or 600 dpi), or retry discovery.'
       : 'The scanner does not support the selected resolution for this paper source.';
-  if (
-    capabilities.acquisitionArea &&
-    scanPixelCount(capabilities.acquisitionArea, options.resolution) > MAX_SCAN_PIXELS
-  )
-    return SCAN_SIZE_ERROR;
+  if (capabilities.acquisitionArea) {
+    const area = scanAreaWithin(capabilities.acquisitionArea, capabilities.margins);
+    if (!area) return SCAN_MARGINS_ERROR;
+    if (scanPixelCount(area, options.resolution) > MAX_SCAN_PIXELS) return SCAN_SIZE_ERROR;
+  }
   if (!(capabilities.colorModes ?? FALLBACK_SCAN_COLOR_MODES).includes(options.color))
     return capabilities.colorModes === undefined
       ? 'Scanner color modes are unknown. Choose Color or Gray, or retry discovery.'

@@ -4,10 +4,20 @@ import type {
   DiscoveryResult,
   JobStatus,
   PrintOptions,
+  ScanMargins,
   ScanOptions,
   ScanSources,
 } from '@openwebprint/shared';
 import type { StoredJob } from '../store.js';
+// Measuring only: a strip of this height at the top or bottom of the area
+// inside the margins, enough to check them quickly.
+export interface ScanStrip {
+  at: 'top' | 'bottom';
+  heightMm: number;
+}
+// Request options plus the edges configured for the scanner. Margins are a
+// device setting resolved by the service, never taken from a scan request.
+export type AcquisitionOptions = ScanOptions & { margins?: ScanMargins; strip?: ScanStrip };
 export interface JobUpdate {
   status: JobStatus;
   error?: string;
@@ -27,7 +37,7 @@ export interface Provider {
   scan(
     device: Device,
     outputPath: string,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     pageLimit?: number,
     signal?: AbortSignal,
   ): Promise<void>;

@@ -5,14 +5,18 @@ import type {
   DeviceInput,
   DiscoveryResult,
   PrintOptions,
-  ScanOptions,
   JobStatus,
+  ScanArea,
+  ScanMargins,
 } from '@openwebprint/shared';
 import {
   MAX_SCAN_PAGES,
   PRINT_SIDES,
   PRINT_COLOR_MODES,
+  hasScanMargins,
+  scanAreaWithin,
   scanSettingsError,
+  supportsScanMargins,
   type ScanSources,
 } from '@openwebprint/shared';
 import { randomUUID } from 'node:crypto';
@@ -20,7 +24,7 @@ import { dirname, basename, join } from 'node:path';
 import { AppError } from '../errors.js';
 import type { StoredJob } from '../store.js';
 import { command, CommandError, type Command } from './command.js';
-import type { DeviceSetupOptions, Provider } from './types.js';
+import type { AcquisitionOptions, DeviceSetupOptions, Provider, ScanStrip } from './types.js';
 import { hostDiscovery } from './host-discovery.js';
 import { saneCapabilities } from './sane-capabilities.js';
 
@@ -83,6 +87,18 @@ export function validatePrinterUri(value: string) {
     );
   }
   return url.href;
+}
+// scanimage reads -x/-y as the extent from the -l/-t origin, so skipped edges
+// move the origin and shrink the extent. A measuring strip keeps only the top
+// or bottom of that area. Without margins or a strip nothing changes.
+function geometry(area: ScanArea, margins?: ScanMargins, strip?: ScanStrip) {
+  const inner = margins ? scanAreaWithin(area, margins) : area;
+  if (!inner || (!margins && !strip))
+    return ['-x', String(area.widthMm), '-y', String(area.heightMm)];
+  const height = strip ? Math.min(strip.heightMm, inner.heightMm) : inner.heightMm;
+  const top = (margins?.top ?? 0) + (strip?.at === 'bottom' ? inner.heightMm - height : 0);
+  const mm = (value: number) => String(Number(value.toFixed(3)));
+  return ['-l', mm(margins?.left ?? 0), '-t', mm(top), '-x', mm(inner.widthMm), '-y', mm(height)];
 }
 export function validateScanner(value: string) {
   if (
@@ -437,7 +453,7 @@ export class HardwareProvider implements Provider {
   async scan(
     device: Device,
     outputPath: string,
-    options: ScanOptions,
+    options: AcquisitionOptions,
     pageLimit = MAX_SCAN_PAGES,
     signal?: AbortSignal,
   ) {
@@ -446,7 +462,12 @@ export class HardwareProvider implements Provider {
       throw new AppError(400, 'Choose a document feeder source for batch scanning.');
     const capabilities = await this.scanSources(device, options.source, signal);
     signal?.throwIfAborted();
-    const settingsError = scanSettingsError(capabilities, options);
+    // Skipped edges are applied only where the source reports an adjustable
+    // area and origin; otherwise the scan uses the whole area, as without them.
+    const adjustable = supportsScanMargins(capabilities);
+    const margins = hasScanMargins(options.margins) && adjustable ? options.margins : undefined;
+    const strip = adjustable ? options.strip : undefined;
+    const settingsError = scanSettingsError({ ...capabilities, margins }, options);
     if (settingsError) throw new AppError(400, settingsError);
     if (options.source || options.duplex) {
       const source = capabilities.sources.find((s) => s.name === options.source);
@@ -483,12 +504,7 @@ export class HardwareProvider implements Provider {
           options.color,
           // Apply the exact area checked above, after source/resolution/mode.
           ...(capabilities.acquisitionArea
-            ? [
-                '-x',
-                String(capabilities.acquisitionArea.widthMm),
-                '-y',
-                String(capabilities.acquisitionArea.heightMm),
-              ]
+            ? geometry(capabilities.acquisitionArea, margins, strip)
             : []),
         ],
         options.batch ? 600_000 : 120_000,
