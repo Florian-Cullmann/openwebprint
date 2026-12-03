@@ -8,7 +8,7 @@ This guide describes the current `main` branch. For the current packaged release
 
 Choose **Try demo** to explore simulated devices, or **Start setup** to connect your own hardware. Demo printing never reaches CUPS, and demo scans are labeled sample documents. Hardware mode never falls back to simulation.
 
-Use the compact **EN / DE** button during setup, sign-in, or normal use to switch between English and German. The preference is saved in this browser; dates, numbers, and plural forms follow the selected language. See the [translation convention](../CONTRIBUTING.md#translations) for detection and fallback rules.
+Use the compact **EN / DE / PT-BR** button during setup, sign-in, or normal use to switch between English, German, and Brazilian Portuguese. The preference is saved in this browser; dates, numbers, and plural forms follow the selected language. See the [translation convention](../CONTRIBUTING.md#translations) for detection and fallback rules.
 
 Setup searches for compatible printers and scanners, lets you choose which to connect (or add one manually), then asks for a writable scan storage folder on the server. You can continue without devices and add them later under **Devices**. Setup progress survives restarts.
 

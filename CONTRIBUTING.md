@@ -102,8 +102,8 @@ Be respectful and practical. Help other contributors reproduce problems, avoid p
 
 ## Translations
 
-User-facing UI text belongs in `apps/client/src/de.json` and is rendered with `t()` from
-`i18n.ts`. The complete English phrase is the key and the English fallback. Translate
+User-facing UI text belongs in `apps/client/src/de.json` (German) and `pt-BR.json`
+(Brazilian Portuguese), and is rendered with `t()` from `i18n.ts`. The complete English phrase is the key and the English fallback. Translate
 whole sentences; use named placeholders for dynamic values and preserve their names.
 Pass numbers as numbers so interpolation uses the selected locale. Use `plural()` for
 singular/other forms, and the shared date/number/file-size formatters instead of browser
@@ -117,15 +117,18 @@ languages during setup, sign-in, and normal use. To add a language, import its c
 register its code, native name, locale and messages in `languages` in `i18n.ts`; the button,
 preference detection, translations and formatting use this registry. A valid explicit
 choice in this origin's `localStorage` (`owp-language`) wins; otherwise the first supported
-language in the browser's ordered preferences is used (`de-*` → German, `en-*` → English).
-If none is supported, English is used. Missing translation keys fall back to their English
-phrase. Formatting uses `de-DE` or `en-GB`, with dates in the browser's time zone.
+language in the browser's ordered preferences is used (`de-*` → German, `en-*` → English,
+`pt-BR` and plain `pt` → Brazilian Portuguese). `pt-PT` and other Portuguese variants are
+not matched, which leaves room for European Portuguese. If none is supported, English is
+used. Missing translation keys fall back to their English phrase. Formatting uses `de-DE`,
+`en-GB` or `pt-BR`, with dates in the browser's time zone.
 Preferences apply to this browser, persist across sign-in/out, and synchronize between
 tabs. If storage is blocked, the choice lasts for the current tab's lifetime.
 
 API failures carry `{ code, params, error }`. `packages/shared/src/public-messages.ts`
 defines stable public codes and safe English fallbacks. Keep existing codes stable when
-editing wording; add the corresponding German phrase to `de.json`. Only numeric values
+editing wording; add the corresponding German phrase to `de.json`. A missing Brazilian
+Portuguese phrase falls back to English until it is added to `pt-BR.json`. Only numeric values
 and allowlisted command names may be error parameters. Unrecognized backend diagnostics,
 codes, or parameters receive a generic safe message. The client ignores free-form API
 `error` text; proxy/legacy responses without a code show a localized HTTP status fallback.
@@ -135,5 +138,5 @@ diagnostics are excluded from serialized jobs. Device-provided
 names, identifiers, and protocol status reasons remain their original metadata.
 
 Run `npm run check` and `npx playwright test e2e/localization.spec.ts` after translation
-changes. The browser tests use demo devices, cover both languages on desktop/mobile,
+changes. The browser tests use demo devices, cover every language on desktop/mobile,
 check accessibility and overflow, and write actual UI screenshots to `test-results/`.
