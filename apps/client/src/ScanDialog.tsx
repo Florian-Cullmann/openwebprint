@@ -459,7 +459,7 @@ export function ScanDialog({
           {t(pollError)}
         </p>
       )}
-      {cropIndex >= 0 ? (
+      {cropIndex >= 0 && (
         <>
           <ScanCropEditor
             key={cropping}
@@ -481,7 +481,8 @@ export function ScanDialog({
             </p>
           )}
         </>
-      ) : previewIndex >= 0 ? (
+      )}
+      {cropIndex < 0 && previewIndex >= 0 && (
         <ScanBlankPreview
           key={previewingBlank}
           number={previewIndex + 1}
@@ -491,8 +492,10 @@ export function ScanDialog({
             setPreviewingBlank(undefined);
           }}
         />
-      ) : (
+      )}
+      {cropIndex < 0 && (
         <form
+          hidden={previewIndex >= 0}
           onSubmit={(e) => {
             e.preventDefault();
             void start(false);

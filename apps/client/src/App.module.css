@@ -1831,6 +1831,9 @@
   align-items: start;
   gap: 28px;
 }
+.scanLayout[hidden] {
+  display: none;
+}
 .scanPreviewPane {
   min-width: 0;
   max-height: calc(100dvh - 180px);

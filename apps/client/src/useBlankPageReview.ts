@@ -44,20 +44,19 @@ export function useBlankPageReview(job: Job | undefined, enabled: boolean, busy:
     if (!ready || !enabled || busy || !id) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    function invalidate() {
+    function invalidate(message = 'This scan changed. Reopen it before editing.') {
       clear();
-      setError('This scan changed. Reopen it before editing.');
+      setError(message);
     }
     const check = async () => {
       try {
-        const current = await api<Job>(`/jobs/${id}`, { signal: controller.signal });
+        const current = await api<Job>(`/jobs/${id}?requireFile=1`, { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (
           current.scanRevision !== revision ||
           !current.hasFile ||
           current.status !== 'completed' ||
-          current.recovery ||
-          (current.expiresAt && Date.parse(current.expiresAt) <= Date.now())
+          current.recovery
         ) {
           invalidate();
           return;
@@ -65,7 +64,7 @@ export function useBlankPageReview(job: Job | undefined, enabled: boolean, busy:
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && [401, 404, 409, 410].includes(error.status)) {
-          invalidate();
+          invalidate(error.status === 410 ? error.message : undefined);
           return;
         }
       }

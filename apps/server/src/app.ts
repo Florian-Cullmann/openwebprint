@@ -263,9 +263,13 @@ export async function createApp(
     const input = renameScanSchema.parse(req.body);
     return workspace.run((service) => service.renameScan(idParam.parse(req.params).id, input));
   });
-  app.get('/api/jobs/:id', async (req) =>
-    workspace.run((service) => service.publicJob(service.job(idParam.parse(req.params).id))),
-  );
+  app.get('/api/jobs/:id', async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { requireFile } = z.object({ requireFile: z.literal('1').optional() }).parse(req.query);
+    return workspace.run((service) =>
+      service.publicJob(requireFile ? service.availableJob(id) : service.job(id)),
+    );
+  });
   let discovery: Promise<Awaited<ReturnType<Provider['discover']>>> | undefined;
   app.post(
     '/api/devices/discover',

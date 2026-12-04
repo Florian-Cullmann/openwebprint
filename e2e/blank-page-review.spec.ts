@@ -48,8 +48,14 @@ test('reviews, cancels and confirms blank-page removal with a full-size preview 
   await expect(secondBlank).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Sensitivity', exact: true }).selectOption('standard');
   await expect(secondBlank).toBeVisible();
+  const thumbnail = await cards
+    .nth(1)
+    .getByAltText('Scanned page 2', { exact: true })
+    .elementHandle();
   await page.getByRole('button', { name: 'Preview page 2', exact: true }).click();
-  const preview = page.getByAltText('Scanned page 2', { exact: true });
+  await expect(cards.nth(1)).toBeHidden();
+  expect(await thumbnail.evaluate((image) => image.isConnected)).toBe(true);
+  const preview = page.getByRole('img', { name: 'Scanned page 2', exact: true });
   await expect
     .poll(() =>
       preview.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight]),
@@ -59,6 +65,7 @@ test('reviews, cancels and confirms blank-page removal with a full-size preview 
   await expect(page.getByRole('region', { name: 'Preview page 2', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Back to pages', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Preview page 2', exact: true })).toBeFocused();
+  expect(await thumbnail.evaluate((image) => image.isConnected)).toBe(true);
   await firstBlank.check();
   await secondBlank.check();
   await secondBlank.uncheck();
@@ -84,7 +91,7 @@ test('reviews, cancels and confirms blank-page removal with a full-size preview 
   await expect(firstBlank).toHaveCount(0);
 });
 
-test('prevents removing every page and invalidates results after a concurrent revision change', async ({
+test('keeps confirmations with a fast browser clock and invalidates them after a concurrent edit', async ({
   page,
 }) => {
   const scan = (await (await page.request.get(jobUrl)).json()) as Job;
@@ -98,6 +105,13 @@ test('prevents removing every page and invalidates results after a concurrent re
   });
   expect(saved.ok()).toBe(true);
   const current = (await saved.json()) as Job;
+  await page.addInitScript((expiresAt) => {
+    const now = Date.now;
+    const offset = Date.parse(expiresAt) + 120_000 - now();
+    Date.now = () => now() + offset;
+  }, current.expiresAt!);
+  const pollUrl = jobUrl + '?requireFile=1';
+  const firstPoll = page.waitForResponse((response) => response.url().endsWith(pollUrl));
   await page.goto('/scans');
   await page.getByRole('button', { name: /Open scan preview: Sample duplex scan/ }).click();
   await page.getByRole('button', { name: 'Check for blank pages', exact: true }).click();
@@ -112,6 +126,14 @@ test('prevents removing every page and invalidates results after a concurrent re
   ).toBeVisible();
   await suggestions.first().uncheck();
   await page.getByRole('button', { name: 'Remove selected pages', exact: true }).click();
+  expect((await firstPoll).status()).toBe(200);
+  // A second poll means the first left the review active despite the browser clock.
+  await page.waitForRequest((request) => request.url().endsWith(pollUrl));
+  const confirmation = page.getByRole('button', {
+    name: 'Confirm removal of 3 pages',
+    exact: true,
+  });
+  await expect(confirmation).toBeVisible();
   const edit = await page.request.post(edits, {
     headers,
     data: {
@@ -124,9 +146,7 @@ test('prevents removing every page and invalidates results after a concurrent re
     timeout: 10_000,
   });
   await expect(suggestions).toHaveCount(0);
-  await expect(
-    page.getByRole('button', { name: 'Confirm removal of 3 pages', exact: true }),
-  ).toHaveCount(0);
+  await expect(confirmation).toHaveCount(0);
   expect(((await (await page.request.get(jobUrl)).json()) as Job).pages).toEqual(
     [...cropped].reverse(),
   );
