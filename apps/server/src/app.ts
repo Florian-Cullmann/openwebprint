@@ -19,6 +19,7 @@ import {
   scanChoiceSchema,
   scanMarginsSchema,
   scanPagesSchema,
+  MAX_SCAN_PAGES,
   scanExportSchema,
   retentionSchema,
   historyFiltersSchema,
@@ -441,6 +442,31 @@ export async function createApp(
       service.measureScanMargins(idParam.parse(req.params).id, input.source, input.deviceAddress),
     );
   });
+  app.get('/api/scans/:id/blank-pages', async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { revision, offset } = z
+      .object({
+        revision: z.string().min(1).max(80),
+        offset: z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_SCAN_PAGES - 1),
+      })
+      .parse(req.query);
+    const controller = new AbortController();
+    const disconnected = () => controller.abort();
+    reply.raw.once('close', disconnected);
+    try {
+      return await workspace.run((service) =>
+        service.blankPages(id, revision, offset, controller.signal),
+      );
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      reply.raw.off('close', disconnected);
+    }
+  });
   app.post('/api/scans/:id/pages', async (req) => {
     const input = scanPagesSchema.parse(req.body);
     return workspace.run((service) =>
@@ -486,19 +512,20 @@ export async function createApp(
   });
   app.get('/api/scans/:id/pages/:pageId', async (req, reply) => {
     const { id, pageId } = idParam.extend({ pageId: z.uuid() }).parse(req.params);
-    const { rendered, thumbnail } = z
-      .object({ rendered: z.literal('1').optional(), thumbnail: z.literal('1').optional() })
+    const { rendered, thumbnail, revision } = z
+      .object({
+        rendered: z.literal('1').optional(),
+        thumbnail: z.literal('1').optional(),
+        revision: z.string().min(1).max(80).optional(),
+      })
       .parse(req.query);
     if (thumbnail)
       return reply.type('image/png').send(await workspace.service.scanThumbnail(id, pageId));
-    const job = workspace.service.job(id);
-    if (job.kind !== 'scan' || !job.hasFile) throw new AppError(404, 'Page unavailable.');
-    workspace.service.availableJob(id);
-    const page = storedScanPages(job).find((page) => page.id === pageId);
-    if (!page) throw new AppError(404, 'Page unavailable.');
-    return reply
-      .type('image/png')
-      .send(rendered ? (await renderScanPage(page)).image : await readFile(page.path));
+    const service = workspace.service;
+    const page = service.previewScanPage(id, pageId, revision);
+    const image = rendered ? (await renderScanPage(page)).image : await readFile(page.path);
+    if (revision !== undefined) service.previewScanPage(id, pageId, revision);
+    return reply.type('image/png').send(image);
   });
   app.post('/api/jobs/:id/cancel', async (req) =>
     workspace.run((service) => service.cancel(idParam.parse(req.params).id)),

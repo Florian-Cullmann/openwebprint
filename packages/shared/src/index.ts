@@ -238,6 +238,10 @@ export function scanSettingsError(
       ? 'Scanner color modes are unknown. Choose Color or Gray, or retry discovery.'
       : 'The scanner does not support the selected color mode for this paper source.';
 }
+export const blankPageSensitivities = ['low', 'standard', 'high'] as const;
+export type BlankPageSensitivity = (typeof blankPageSensitivities)[number];
+export type BlankPageCheck = { id: string; suggestedAt: BlankPageSensitivity | null };
+
 export const scanPagesSchema = z.object({
   revision: z.string().min(1).max(80),
   pages: z

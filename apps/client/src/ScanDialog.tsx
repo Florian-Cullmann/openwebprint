@@ -13,6 +13,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import {
+  blankPageSensitivities,
   MAX_SCAN_PAGES,
   MAX_SCAN_TITLE_LENGTH,
   renameScanSchema,
@@ -23,6 +24,7 @@ import {
   FALLBACK_SCAN_COLOR_MODES,
   scanSettingsError,
   supportsScanResolution,
+  type BlankPageSensitivity,
   type Device,
   type Job,
   type ScanOptions,
@@ -34,11 +36,16 @@ import { Modal, Spinner } from './ui';
 import { DeviceDialog } from './DeviceDialog';
 import { useScanPageDrag } from './useScanPageDrag';
 import { ScanCropEditor } from './ScanCropEditor';
+import { ScanBlankPreview } from './ScanBlankPreview';
+import { useBlankPageReview } from './useBlankPageReview';
 import { ScanMarginsControl } from './ScanMarginsControl';
 import { ColorModeControl, ResolutionControl } from './CapabilityControls';
 import { ScanDownload } from './ScanDownload';
 import { DocumentExpiry } from './DocumentExpiry';
 import s from './App.module.css';
+
+const sensitivityLabels = { low: 'Low', standard: 'Standard', high: 'High' } as const;
+
 export function ScanDialog({
   devices,
   initial,
@@ -103,7 +110,28 @@ export function ScanDialog({
   const pages = job?.pages ?? [];
   const cropIndex = pages.findIndex((page) => page.id === cropping);
   const recovery = job?.recovery;
-  const locked = busy || running || !!recovery || uncertain;
+  const canCheckBlankPages =
+    complete &&
+    job?.status === 'completed' &&
+    !!job.scanRevision &&
+    pages.length > 1 &&
+    !recovery &&
+    !uncertain;
+  const blank = useBlankPageReview(job, canCheckBlankPages, busy);
+  const checking = blank.state.status === 'checking';
+  const reviewReady = blank.state.status === 'ready';
+  const [previewingBlank, setPreviewingBlank] = useState<string>();
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const keepReviewing = useRef<HTMLButtonElement>(null);
+  const reviewRemoval = useRef<HTMLButtonElement>(null);
+  const previewButtons = useRef(new Map<string, HTMLButtonElement>());
+  const returnToPreview = useRef<string | undefined>(undefined);
+  const previewIndex = blank.candidates.has(previewingBlank ?? '')
+    ? pages.findIndex((page) => page.id === previewingBlank)
+    : -1;
+  const locked = busy || running || !!recovery || uncertain || checking;
+  const selectedCount = blank.selected.length;
+  const canRemoveSelected = selectedCount > 0 && selectedCount < pages.length;
   const feeder = sources.sources.find((s) => s.name === source)?.feeder;
   const settingsKey = JSON.stringify([deviceId, deviceAddress, source, refreshSettings]);
   const settingsLoading = !running && (loadingSources || loadedSettings !== settingsKey);
@@ -115,6 +143,21 @@ export function ScanDialog({
     sources.acquisitionArea &&
     (scanAreaWithin(sources.acquisitionArea, sources.margins) ?? sources.acquisitionArea);
   const invalidSettings = !!settingsError;
+  useEffect(() => {
+    if (!reviewReady) {
+      setPreviewingBlank(undefined);
+      setConfirmingRemoval(false);
+    }
+  }, [reviewReady]);
+  useEffect(() => {
+    if (previewIndex < 0 && returnToPreview.current) {
+      previewButtons.current.get(returnToPreview.current)?.focus();
+      returnToPreview.current = undefined;
+    }
+  }, [previewIndex]);
+  useEffect(() => {
+    if (confirmingRemoval) keepReviewing.current?.focus();
+  }, [confirmingRemoval]);
   useEffect(() => {
     if (!locked && focusAfterRemoval.current) {
       cropButtons.current.get(focusAfterRemoval.current)?.focus();
@@ -336,10 +379,12 @@ export function ScanDialog({
         pages: updated,
       });
       focusAfterRemoval.current = focusPage;
+      blank.clear();
       setJob(saved);
       changed();
       return true;
     } catch (e) {
+      if (e instanceof ApiError && [404, 409, 410].includes(e.status)) blank.clear();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -351,6 +396,11 @@ export function ScanDialog({
     const index = pages.findIndex((page) => page.id === id);
     const updated = pages.filter((page) => page.id !== id);
     await edit(updated, updated[Math.min(index, updated.length - 1)].id);
+  }
+  async function removeSelectedPages() {
+    if (!canRemoveSelected || !confirmingRemoval || !reviewReady || locked) return;
+    const updated = pages.filter((page) => !blank.selected.includes(page.id));
+    await edit(updated, updated[0].id);
   }
   function move(id: string, to: number) {
     const from = pages.findIndex((page) => page.id === id);
@@ -431,6 +481,16 @@ export function ScanDialog({
             </p>
           )}
         </>
+      ) : previewIndex >= 0 ? (
+        <ScanBlankPreview
+          key={previewingBlank}
+          number={previewIndex + 1}
+          url={`/api/scans/${job!.id}/pages/${previewingBlank}?rendered=1&revision=${encodeURIComponent(job!.scanRevision!)}`}
+          back={() => {
+            returnToPreview.current = previewingBlank;
+            setPreviewingBlank(undefined);
+          }}
+        />
       ) : (
         <form
           onSubmit={(e) => {
@@ -442,6 +502,128 @@ export function ScanDialog({
           <div className={s.scanPreviewPane}>
             {complete ? (
               <>
+                {canCheckBlankPages && (
+                  <div className={s.blankPageReview}>
+                    <div className={s.blankPageActions}>
+                      <button
+                        type="button"
+                        className={s.secondary}
+                        disabled={locked && !checking}
+                        onClick={() => {
+                          if (checking) blank.cancel();
+                          else void blank.analyze();
+                        }}
+                      >
+                        {checking ? t('Cancel check') : t('Check for blank pages')}
+                      </button>
+                      <label className={s.blankSensitivity}>
+                        {t('Sensitivity')}
+                        <select
+                          value={blank.sensitivity}
+                          disabled={locked}
+                          onChange={(event) => {
+                            blank.setSensitivity(event.target.value as BlankPageSensitivity);
+                            setConfirmingRemoval(false);
+                          }}
+                        >
+                          {blankPageSensitivities.map((level) => (
+                            <option key={level} value={level}>
+                              {t(sensitivityLabels[level])}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    </div>
+                    {blank.state.status === 'checking' && (
+                      <div className={s.blankPageProgress}>
+                        <span role="status">
+                          {t('Checked {checked} of {total} pages', {
+                            checked: blank.state.checked,
+                            total: pages.length,
+                          })}
+                        </span>
+                        <progress
+                          aria-label={t('Blank page check')}
+                          value={blank.state.checked}
+                          max={pages.length}
+                        />
+                      </div>
+                    )}
+                    {blank.notice && (
+                      <p role="status" className={s.small}>
+                        {t(blank.notice)}
+                      </p>
+                    )}
+                    {blank.error && (
+                      <p role="alert" className={s.error}>
+                        {t(blank.error)}
+                      </p>
+                    )}
+                    {reviewReady && (
+                      <>
+                        <p role="status" className={s.small}>
+                          {blank.candidates.size
+                            ? plural(
+                                '{count} suggested blank page',
+                                '{count} suggested blank pages',
+                                blank.candidates.size,
+                              )
+                            : t('No blank pages suggested.')}
+                        </p>
+                        <p className={s.small}>
+                          {t(
+                            'Higher sensitivity suggests more pages. Check previews for faint marks.',
+                          )}
+                        </p>
+                        {selectedCount === pages.length && (
+                          <p role="status" className={s.small}>
+                            {t('A scan must keep at least one page.')}
+                          </p>
+                        )}
+                        {confirmingRemoval && canRemoveSelected ? (
+                          <div className={s.blankPageActions}>
+                            <button
+                              ref={keepReviewing}
+                              type="button"
+                              className={s.secondary}
+                              disabled={locked}
+                              onClick={() => {
+                                setConfirmingRemoval(false);
+                                requestAnimationFrame(() => reviewRemoval.current?.focus());
+                              }}
+                            >
+                              {t('Keep reviewing')}
+                            </button>
+                            <button
+                              type="button"
+                              className={s.danger}
+                              disabled={locked}
+                              onClick={() => void removeSelectedPages()}
+                            >
+                              {plural(
+                                'Confirm removal of {count} page',
+                                'Confirm removal of {count} pages',
+                                selectedCount,
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          blank.candidates.size > 0 && (
+                            <button
+                              ref={reviewRemoval}
+                              type="button"
+                              className={s.secondary}
+                              disabled={locked || !canRemoveSelected}
+                              onClick={() => setConfirmingRemoval(true)}
+                            >
+                              {t('Remove selected pages')}
+                            </button>
+                          )
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
                 <ol
                   className={s.scanPages}
                   aria-label={t('Scanned pages')}
@@ -539,6 +721,39 @@ export function ScanDialog({
                           <Trash2 size={16} />
                         </button>
                       </div>
+                      {blank.candidates.has(page.id) && (
+                        <div className={s.blankPageCandidate}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              aria-label={t('Suggested blank page {value1}', { value1: index + 1 })}
+                              checked={blank.selected.includes(page.id)}
+                              disabled={locked}
+                              onChange={() => {
+                                setConfirmingRemoval(false);
+                                blank.toggle(page.id);
+                              }}
+                            />
+                            {t('Suggested blank page')}
+                          </label>
+                          <button
+                            type="button"
+                            className={s.textButton}
+                            aria-label={t('Preview page {value1}', { value1: index + 1 })}
+                            disabled={locked}
+                            ref={(button) => {
+                              if (button) previewButtons.current.set(page.id, button);
+                              else previewButtons.current.delete(page.id);
+                            }}
+                            onClick={() => {
+                              setConfirmingRemoval(false);
+                              setPreviewingBlank(page.id);
+                            }}
+                          >
+                            {t('Preview')}
+                          </button>
+                        </div>
+                      )}
                     </li>
                   ))}
                   {drag.insertionStyle && (

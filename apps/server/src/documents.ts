@@ -13,6 +13,7 @@ import { readFile, lstat, writeFile } from 'node:fs/promises';
 import type { StoredScanPage } from './store.js';
 import { AppError } from './errors.js';
 import {
+  blankPageSensitivities,
   MAX_SCAN_PIXELS,
   SCAN_SIZE_ERROR,
   resolvePrintPages,
@@ -250,25 +251,30 @@ function scanDecodeError(error: unknown) {
     return new AppError(422, SCAN_SIZE_ERROR);
 }
 
+async function scanPageInput(source: StoredScanPage) {
+  const pipeline = sharp(source.path, { limitInputPixels: MAX_SCAN_PIXELS });
+  const { width, height, density } = await pipeline.metadata();
+  if (!width || !height) throw new Error('Missing image dimensions');
+  if (source.crop) {
+    const crop = source.crop;
+    if (
+      !Object.values(crop).every(Number.isSafeInteger) ||
+      crop.x < 0 ||
+      crop.y < 0 ||
+      crop.width <= 0 ||
+      crop.height <= 0 ||
+      crop.x + crop.width > width ||
+      crop.y + crop.height > height
+    )
+      throw new AppError(400, 'The crop must be a non-empty rectangle within the original page.');
+    pipeline.extract({ left: crop.x, top: crop.y, width: crop.width, height: crop.height });
+  }
+  return { pipeline, width, height, density };
+}
+
 export async function renderScanPage(source: StoredScanPage, rotate = true, thumbnail = false) {
   try {
-    const pipeline = sharp(source.path, { limitInputPixels: MAX_SCAN_PIXELS });
-    const { width, height, density } = await pipeline.metadata();
-    if (!width || !height) throw new Error('Missing image dimensions');
-    if (source.crop) {
-      const crop = source.crop;
-      if (
-        !Object.values(crop).every(Number.isSafeInteger) ||
-        crop.x < 0 ||
-        crop.y < 0 ||
-        crop.width <= 0 ||
-        crop.height <= 0 ||
-        crop.x + crop.width > width ||
-        crop.y + crop.height > height
-      )
-        throw new AppError(400, 'The crop must be a non-empty rectangle within the original page.');
-      pipeline.extract({ left: crop.x, top: crop.y, width: crop.width, height: crop.height });
-    }
+    const { pipeline, width, height, density } = await scanPageInput(source);
     let image: Buffer;
     if (thumbnail) {
       // Sharp can move rotation before extraction when resizing in the same
@@ -305,6 +311,80 @@ export async function renderScanPage(source: StoredScanPage, rotate = true, thum
       422,
       'The scanned pages could not be converted to PDF. Check scan storage and try again.',
     );
+  }
+}
+
+// Cap output to 2.56 MP and preserve thin marks better than the 512px thumbnails.
+const BLANK_ANALYSIS_SIZE = 1600;
+const MIN_PAPER_LIGHTNESS = 225;
+const inkThresholds = [
+  { connected: 5, isolated: 16 },
+  { connected: 9, isolated: 26 },
+  { connected: 16, isolated: 40 },
+];
+
+export async function checkBlankPage(source: StoredScanPage, signal: AbortSignal) {
+  try {
+    const { pipeline } = await scanPageInput(source);
+    signal.throwIfAborted();
+    // A quarter-turn preserves brightness and horizontal/vertical adjacency.
+    // Work in the saved crop without allocating a second bitmap for rotation.
+    const { data, info } = await pipeline
+      .resize({
+        width: BLANK_ANALYSIS_SIZE,
+        height: BLANK_ANALYSIS_SIZE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .flatten({ background: '#fff' })
+      .toColourspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    signal.throwIfAborted();
+    const pixelCount = info.width * info.height;
+    const red = new Uint32Array(256);
+    const green = new Uint32Array(256);
+    const blue = new Uint32Array(256);
+    for (let pixel = 0; pixel < data.length; pixel += info.channels) {
+      red[data[pixel]]++;
+      green[data[pixel + 1]]++;
+      blue[data[pixel + 2]]++;
+    }
+
+    // Estimate the paper color from the bright end of each channel. Checking
+    // channels individually retains colored marks that can be faint in grayscale.
+    const brightPixels = pixelCount * 0.1;
+    const [paperRed, paperGreen, paperBlue] = [red, green, blue].map((histogram) => {
+      let value = 255;
+      let counted = histogram[value];
+      while (counted < brightPixels) counted += histogram[--value];
+      return value;
+    });
+    if (Math.min(paperRed, paperGreen, paperBlue) < MIN_PAPER_LIGHTNESS) return null;
+
+    let isolated = 0;
+    let connected = 0;
+    const contrast = new Uint8Array(pixelCount);
+    for (let i = 0, pixel = 0; i < pixelCount; i++, pixel += info.channels) {
+      const difference = Math.max(
+        Math.abs(paperRed - data[pixel]),
+        Math.abs(paperGreen - data[pixel + 1]),
+        Math.abs(paperBlue - data[pixel + 2]),
+      );
+      contrast[i] = difference;
+      isolated = Math.max(isolated, difference);
+      if (i % info.width !== 0)
+        connected = Math.max(connected, Math.min(difference, contrast[i - 1]));
+      if (i >= info.width)
+        connected = Math.max(connected, Math.min(difference, contrast[i - info.width]));
+    }
+    const level = inkThresholds.findIndex(
+      (threshold) => connected < threshold.connected && isolated < threshold.isolated,
+    );
+    return level < 0 ? null : blankPageSensitivities[level];
+  } catch (error) {
+    signal.throwIfAborted();
+    throw scanDecodeError(error) ?? new AppError(422, 'Could not analyze the scanned page.');
   }
 }
 
