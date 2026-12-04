@@ -130,6 +130,9 @@ export const publicMessages = {
     'This recovery changed. Reopen the scan before trying again.',
   these_recoverable_pages_have_expired_start_a_new_scan:
     'These recoverable pages have expired. Start a new scan.',
+  could_not_analyze_the_scanned_page: 'Could not analyze the scanned page.',
+  a_blank_page_check_is_already_running_try_again_shortly:
+    'A blank page check is already running. Try again shortly.',
   this_scan_changed_reopen_it_before_editing: 'This scan changed. Reopen it before editing.',
   keep_at_least_one_scanned_page_and_include_each:
     'Keep at least one scanned page and include each page at most once.',

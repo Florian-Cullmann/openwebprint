@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type {
+  BlankPageCheck,
   Device,
   DeviceInput,
   DeviceUpdate,
@@ -49,6 +50,7 @@ import {
   normalizeDocument,
   selectPrintPages,
   exportScanPages,
+  checkBlankPage,
   renderScanPage,
   SCAN_THUMBNAIL_SIZE,
   validateScanImage,
@@ -66,6 +68,7 @@ import { ScanExports } from './scan-export.js';
 
 const terminal = new Set(['completed', 'canceled', 'failed']);
 const DEVICE_STATUS_TTL = 5000;
+const BLANK_PAGE_BATCH_SIZE = 4;
 // CUPS queue names and IPP hosts are case-insensitive. SANE IDs and IPP paths are opaque.
 function destinationKey({ kind, address }: DeviceInput) {
   if (kind === 'printer' && address.startsWith('cups://')) return address.toLowerCase();
@@ -115,6 +118,7 @@ export class Service {
   readonly scanExports: ScanExports;
   private thumbnailTasks = new Map<string, Promise<Buffer>>();
   private removingFiles = new Set<string>();
+  private checkingBlankPages = false;
   constructor(
     readonly store: Store,
     readonly mode: Mode,
@@ -998,12 +1002,53 @@ export class Service {
     }
     return this.publicJob(job);
   }
+  private checkScanRevision(job: StoredJob, revision: string) {
+    if (revision !== (job.scanRevision ?? job.updatedAt))
+      throw new AppError(409, 'This scan changed. Reopen it before editing.');
+  }
+  async blankPages(id: string, revision: string, offset: number, signal: AbortSignal) {
+    const currentScan = () => {
+      const job = this.job(id);
+      this.editableScan(job);
+      this.checkScanRevision(job, revision);
+      return job;
+    };
+    const pages = storedScanPages(currentScan()).slice(offset, offset + BLANK_PAGE_BATCH_SIZE);
+    if (this.checkingBlankPages)
+      throw new AppError(429, 'A blank page check is already running. Try again shortly.');
+    this.checkingBlankPages = true;
+    try {
+      const checked: BlankPageCheck[] = [];
+      for (const page of pages) {
+        signal.throwIfAborted();
+        const suggestedAt = await checkBlankPage(page, signal);
+        currentScan();
+        checked.push({ id: page.id, suggestedAt });
+      }
+      return checked;
+    } catch (error) {
+      // Edits, deletion or expiry can retire a file while a read is in flight.
+      signal.throwIfAborted();
+      currentScan();
+      throw error;
+    } finally {
+      this.checkingBlankPages = false;
+    }
+  }
+  previewScanPage(id: string, pageId: string, revision?: string) {
+    const job = this.job(id);
+    if (job.kind !== 'scan' || !job.hasFile) throw new AppError(404, 'Page unavailable.');
+    this.availableJob(id);
+    if (revision !== undefined) this.checkScanRevision(job, revision);
+    const page = storedScanPages(job).find((page) => page.id === pageId);
+    if (!page) throw new AppError(404, 'Page unavailable.');
+    return page;
+  }
   editScan(id: string, revision: string, pages: ScanPage[]) {
     const job = this.job(id);
     this.editableScan(job);
     const originals = storedScanPages(job);
-    if (revision !== (job.scanRevision ?? job.updatedAt))
-      throw new AppError(409, 'This scan changed. Reopen it before editing.');
+    this.checkScanRevision(job, revision);
     if (
       pages.length === 0 ||
       new Set(pages.map((page) => page.id)).size !== pages.length ||
