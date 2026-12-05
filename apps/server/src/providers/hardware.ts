@@ -8,8 +8,10 @@ import type {
   JobStatus,
   ScanArea,
   ScanMargins,
+  PrintScaling,
 } from '@openwebprint/shared';
 import {
+  ACTUAL_SIZE_UNSUPPORTED,
   MAX_SCAN_PAGES,
   PRINT_SIDES,
   PRINT_COLOR_MODES,
@@ -326,6 +328,10 @@ export class HardwareProvider implements Provider {
     try {
       const attrs = await this.request(validateQueue(device.target!), 'Get-Printer-Attributes');
       const reasons = list(attrs['printer-state-reasons']).join(', ');
+      const scaling = list(attrs['print-scaling-supported']);
+      const printScaling: PrintScaling[] = [];
+      if (scaling.includes('fit')) printScaling.push('fit-to-page');
+      if (scaling.includes('none')) printScaling.push('actual-size');
       const offline = /offline|connecting-to-device|paused|shutdown/.test(reasons);
       const state =
         ({ idle: 3, processing: 4, stopped: 5 } as Record<string, number>)[
@@ -356,6 +362,7 @@ export class HardwareProvider implements Provider {
             attrs['sides-supported'] == null
               ? undefined
               : PRINT_SIDES.filter((side) => list(attrs['sides-supported']).includes(side)),
+          ...(attrs['print-scaling-supported'] == null ? {} : { printScaling }),
           media: media.filter((m) => list(attrs['media-supported']).includes(m)),
         },
       };
@@ -370,6 +377,16 @@ export class HardwareProvider implements Provider {
   }
   async print(device: Device, filePath: string, title: string, options: PrintOptions) {
     const queue = validateQueue(device.target!);
+    const supported = device.capabilities?.printScaling;
+    const actualSize = options.scaling === 'actual-size';
+    if (actualSize && !supported?.includes('actual-size'))
+      throw new AppError(409, ACTUAL_SIZE_UNSUPPORTED);
+    // Send one scaling option. Older queues still get the original fit flag.
+    const scaling = actualSize
+      ? 'print-scaling=none'
+      : supported?.includes('fit-to-page')
+        ? 'print-scaling=fit'
+        : 'fit-to-page';
     const output = await this.cups('lp', [
       '-d',
       queue,
@@ -384,7 +401,9 @@ export class HardwareProvider implements Provider {
       '-o',
       `media=${options.media}`,
       '-o',
-      'fit-to-page',
+      scaling,
+      // Do not let a queue's N-up default shrink otherwise unscaled content.
+      ...(actualSize ? ['-o', 'number-up=1', '-o', 'ipp-attribute-fidelity=true'] : []),
       '--',
       filePath,
     ]);

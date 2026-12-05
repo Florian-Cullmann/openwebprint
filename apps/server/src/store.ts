@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  DEFAULT_PRINT_SCALING,
   DEFAULT_RETENTION,
   publicMessageParts,
   publicMessageText,
@@ -241,6 +242,8 @@ export function publicJob(
       pageNumbers: _scanRecovery.pages.map((page) => page.number),
       expiresAt: new Date(expiry(job, policy)).toISOString(),
     };
+  if (job.kind === 'print' && 'copies' in job.options && job.options.scaling === undefined)
+    job.options = { ...job.options, scaling: DEFAULT_PRINT_SCALING };
   if (job.hasFile) job.expiresAt = new Date(expiry(job, policy)).toISOString();
   if (job.kind === 'scan' && job.hasFile) {
     job.pages = storedScanPages({ ...job, scanPages: _scanPages, previewPath: _previewPath }).map(

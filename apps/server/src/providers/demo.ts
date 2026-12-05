@@ -56,6 +56,7 @@ export class DemoProvider implements Provider {
               color,
               colorModes: color ? [...PRINT_COLOR_MODES] : ['monochrome'],
               sides: [...PRINT_SIDES],
+              printScaling: ['fit-to-page', 'actual-size'],
               media: ['iso_a4_210x297mm', 'na_letter_8.5x11in', 'iso_a5_148x210mm'],
             }
           : undefined,

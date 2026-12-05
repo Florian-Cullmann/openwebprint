@@ -1,8 +1,16 @@
 import { t, displayJobTitle, jobError, plural, formatBytes } from './i18n';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { FileText, Printer, UploadCloud, CheckCircle2, AlertTriangle } from 'lucide-react';
-import type { Device, Job, PrintOptions } from '@openwebprint/shared';
-import { resolvePrintPages, formatPrintPages } from '@openwebprint/shared';
+import {
+  ACTUAL_SIZE_UNSUPPORTED,
+  DEFAULT_PRINT_SCALING,
+  resolvePrintPages,
+  formatPrintPages,
+  type Device,
+  type Job,
+  type PrintOptions,
+  type PrintScaling,
+} from '@openwebprint/shared';
 import { api, post, documentData, ApiError } from './api';
 import { DocumentPreview } from './DocumentPreview';
 import { ColorModeControl } from './CapabilityControls';
@@ -12,6 +20,10 @@ export const mediaLabels: Record<PrintOptions['media'], string> = {
   iso_a4_210x297mm: 'A4 · 210 × 297 mm',
   'na_letter_8.5x11in': 'Letter · 8.5 × 11 in',
   iso_a5_148x210mm: 'A5 · 148 × 210 mm',
+};
+export const printScalingLabels: Record<PrintScaling, string> = {
+  'fit-to-page': 'Fit to page',
+  'actual-size': 'Actual size (100%)',
 };
 const colorLabels: Record<PrintOptions['color'], string> = {
   monochrome: 'Black and white',
@@ -61,6 +73,7 @@ export function PrintDialog({
   const supportedColorModes = device?.capabilities?.colorModes;
   const supportedSides = device?.capabilities?.sides;
   const [options, setOptions] = useState<PrintOptions>({
+    scaling: DEFAULT_PRINT_SCALING,
     copies: 1,
     color: 'monochrome',
     sides: 'one-sided',
@@ -68,6 +81,17 @@ export function PrintDialog({
   });
   const validColor = !!supportedColorModes?.includes(options.color);
   const validSides = !!supportedSides?.includes(options.sides);
+  const supportsActualSize = !!device?.capabilities?.printScaling?.includes('actual-size');
+  const scaling = options.scaling ?? DEFAULT_PRINT_SCALING;
+  const validScaling = scaling !== 'actual-size' || supportsActualSize;
+  const rasterUpload = !!file && file.type !== 'application/pdf';
+  const actualImagePreview = rasterUpload && scaling === 'actual-size';
+  const scalingHint =
+    device?.capabilities && !supportsActualSize
+      ? ACTUAL_SIZE_UNSUPPORTED
+      : scaling === 'actual-size'
+        ? 'Content outside the printable area may be clipped, even if it fits on the sheet.'
+        : undefined;
   const hasDocument = !!source || !!file;
   let selectedPages: number[] = [];
   let selectionError = '';
@@ -90,12 +114,14 @@ export function PrintDialog({
     void documentData(
       source
         ? `/jobs/${source.id}/document${source.scanRevision ? `?revision=${encodeURIComponent(source.scanRevision)}` : ''}`
-        : '/documents/preview',
+        : `/documents/preview${actualImagePreview ? '?scaling=actual-size' : ''}`,
       source
         ? { signal: controller.signal }
         : { method: 'POST', body: form, signal: controller.signal },
     )
-      .then(setPreview)
+      .then((data) => {
+        if (!controller.signal.aborted) setPreview(data);
+      })
       .catch((e) => {
         if (!controller.signal.aborted) setError(e.message);
       })
@@ -103,7 +129,7 @@ export function PrintDialog({
         if (!controller.signal.aborted) setPreviewing(false);
       });
     return () => controller.abort();
-  }, [file, source?.id, source?.scanRevision]);
+  }, [file, source?.id, source?.scanRevision, actualImagePreview]);
   useEffect(() => {
     setOptions((o) => ({
       ...o,
@@ -143,6 +169,15 @@ export function PrintDialog({
     setSelection({ id, address: printers.find((printer) => printer.id === id)?.address });
     setError('');
   }
+  function selectScaling(value: PrintScaling) {
+    if (rasterUpload && value !== scaling) {
+      setPreview(undefined);
+      setPageCount(undefined);
+      setPreviewing(true);
+    }
+    setError('');
+    setOptions({ ...options, scaling: value });
+  }
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (
@@ -155,6 +190,7 @@ export function PrintDialog({
       previewing ||
       !validColor ||
       !validSides ||
+      !validScaling ||
       !selectedPages.length ||
       device.status === 'offline'
     )
@@ -249,7 +285,9 @@ export function PrintDialog({
                       onPageCount={setPageCount}
                     />
                     <p className={s.previewHint}>
-                      {t('Preview shows the full document with original page numbers.')}
+                      {t(
+                        'Document preview · original page numbers. Does not show sheet layout or printer margins.',
+                      )}
                     </p>
                   </>
                 ) : (
@@ -503,6 +541,25 @@ export function PrintDialog({
                   />
                 </label>
               </div>
+              <label>
+                {t('Scaling')}
+                <select
+                  value={scaling}
+                  aria-describedby={scalingHint ? 'print-scaling-help' : undefined}
+                  disabled={busy}
+                  onChange={(e) => selectScaling(e.target.value as PrintScaling)}
+                >
+                  <option value="fit-to-page">{t(printScalingLabels['fit-to-page'])}</option>
+                  <option value="actual-size" disabled={!supportsActualSize}>
+                    {t(printScalingLabels['actual-size'])}
+                  </option>
+                </select>
+              </label>
+              {scalingHint && (
+                <p id="print-scaling-help" className={s.previewHint}>
+                  {t(scalingHint)}
+                </p>
+              )}
               {!printers.length && (
                 <p className={s.error}>{t('Add a printer on the Devices page first.')}</p>
               )}
@@ -562,6 +619,7 @@ export function PrintDialog({
                 previewing ||
                 !validColor ||
                 !validSides ||
+                !validScaling ||
                 !selectedPages.length ||
                 !device?.capabilities?.media.length
               }
