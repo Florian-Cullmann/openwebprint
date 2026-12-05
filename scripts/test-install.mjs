@@ -8,6 +8,7 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { runtime, shortcuts as synchronizeShortcuts } from './install/platform.mjs';
+import { testBackup } from './fixtures/backup-roundtrip.mjs';
 
 // This exercises the actual release package, private runtime, SQLite, browser
 // assets, and sharp. It deliberately does not connect physical devices.
@@ -227,8 +228,11 @@ async function pausedInstance() {
   // Fault injection targets only the disposable server launched by this test.
   process.kill(state.pid, 'SIGSTOP');
   try {
-    for (const action of ['start', 'install', 'uninstall']) {
-      assert.match(await run(action, [], false), /process is still running/);
+    for (const action of ['start', 'install', 'uninstall', 'backup', 'restore']) {
+      const args = ['backup', 'restore'].includes(action)
+        ? ['--archive', join(temporary, 'Paused.zip')]
+        : [];
+      assert.match(await run(action, args, false), /process is still running/);
       assert.equal(await readFile(statePath, 'utf8'), before);
       await stat(join(root, 'app'));
     }
@@ -361,6 +365,7 @@ try {
   assert.equal(JSON.parse(await readFile(join(root, 'config.json'))).autostart, false);
   await run('install');
   assert.equal(JSON.parse(await readFile(join(root, 'config.json'))).autostart, false);
+  await testBackup({ run, root, temporary, base });
   await reusedControlPort('uninstall', 'ssh');
   console.log(
     'Packaged installation, atomic startup state, corrupt-state preservation, HTTP/TCP/SSH port reuse, paused-instance preservation, production web/assets, native image conversion, control authentication, restart, update/data preservation, shortcut opt-out, reinstall, and uninstall passed.',
