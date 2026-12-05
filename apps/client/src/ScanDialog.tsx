@@ -32,6 +32,7 @@ import {
   type ScanSources,
 } from '@openwebprint/shared';
 import { ApiError, api, post } from './api';
+import { StorageWarning, useStorageAvailability } from './StorageWarning';
 import { Modal, Spinner } from './ui';
 import { DeviceDialog } from './DeviceDialog';
 import { useScanPageDrag } from './useScanPageDrag';
@@ -107,6 +108,7 @@ export function ScanDialog({
   changedRef.current = changed;
   const running = !!job && ['queued', 'processing'].includes(job.status);
   const complete = !!job?.hasFile;
+  const storage = useStorageAvailability('scan', complete || job?.recovery ? job?.id : undefined);
   const pages = job?.pages ?? [];
   const cropIndex = pages.findIndex((page) => page.id === cropping);
   const recovery = job?.recovery;
@@ -269,7 +271,14 @@ export function ScanDialog({
     };
   }, [running, job?.id]);
   async function start(batch: boolean) {
-    if (requestActive.current || locked || !deviceAddress || settingsLoading || invalidSettings)
+    if (
+      requestActive.current ||
+      locked ||
+      !storage ||
+      !deviceAddress ||
+      settingsLoading ||
+      invalidSettings
+    )
       return;
     requestActive.current = true;
     setError('');
@@ -291,7 +300,8 @@ export function ScanDialog({
       started(next);
       changed();
     } catch (e) {
-      const unknown = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+      const unknown =
+        !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && e.status !== 507);
       setUncertain(unknown);
       setError(
         unknown
@@ -1045,6 +1055,7 @@ export function ScanDialog({
                 )}
               </>
             )}
+            {!running && <StorageWarning status={storage} />}
             {!recovery && (error || job?.error) && (
               <p role="alert" className={s.error}>
                 {error ? t(error) : job?.error ? jobError(job) : null}
@@ -1150,6 +1161,7 @@ export function ScanDialog({
                       className={s.secondary}
                       disabled={
                         locked ||
+                        !storage ||
                         settingsLoading ||
                         invalidSettings ||
                         !feeder ||
@@ -1163,6 +1175,7 @@ export function ScanDialog({
                       className={s.primary}
                       disabled={
                         locked ||
+                        !storage ||
                         settingsLoading ||
                         invalidSettings ||
                         !scanners.some((d) => d.id === deviceId) ||

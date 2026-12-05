@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { AppError } from '../errors.js';
+import { AppError, InsufficientStorageError } from '../errors.js';
 const execute = promisify(execFile);
 export type Command = (
   executable: string,
@@ -57,6 +57,12 @@ export const command: Command = async (executable, args, timeout = 20_000, signa
       e.stderr?.trim() === 'lpstat: No destinations added.'
     )
       throw new CommandError('No printers have been configured in CUPS.', 'empty-destinations');
+    if (
+      executable === 'scanimage' &&
+      args.some((arg) => arg === '--output-file' || arg.startsWith('--batch=')) &&
+      /\b(?:No space left on device|Disk quota exceeded)\b/i.test(e.stderr ?? '')
+    )
+      throw new InsufficientStorageError();
     if (executable === 'scanimage' && e.code === 7)
       throw new CommandError('The document feeder is empty.', 'no-documents');
     // stderr may contain device addresses; it is deliberately not returned to clients.

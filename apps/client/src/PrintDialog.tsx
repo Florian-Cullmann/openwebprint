@@ -4,6 +4,7 @@ import { FileText, Printer, UploadCloud, CheckCircle2, AlertTriangle } from 'luc
 import type { Device, Job, PrintOptions } from '@openwebprint/shared';
 import { resolvePrintPages, formatPrintPages } from '@openwebprint/shared';
 import { api, post, documentData, ApiError } from './api';
+import { StorageWarning, useStorageAvailability } from './StorageWarning';
 import { DocumentPreview } from './DocumentPreview';
 import { ColorModeControl } from './CapabilityControls';
 import { Modal, Spinner } from './ui';
@@ -69,6 +70,7 @@ export function PrintDialog({
   const validColor = !!supportedColorModes?.includes(options.color);
   const validSides = !!supportedSides?.includes(options.sides);
   const hasDocument = !!source || !!file;
+  const storage = useStorageAvailability('print');
   let selectedPages: number[] = [];
   let selectionError = '';
   if (pageCount) {
@@ -147,6 +149,7 @@ export function PrintDialog({
     e.preventDefault();
     if (
       submitting.current ||
+      !storage ||
       uncertain ||
       !hasDocument ||
       !device ||
@@ -181,7 +184,8 @@ export function PrintDialog({
       changed();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) changed();
-      const unknown = !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+      const unknown =
+        !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && e.status !== 507);
       setUncertain(unknown);
       setError(
         unknown
@@ -546,6 +550,7 @@ export function PrintDialog({
               {t(error)}
             </p>
           )}
+          <StorageWarning status={storage} />
           <div className={s.modalActions}>
             <button type="button" className={s.secondary} disabled={busy} onClick={close}>
               {t('Cancel')}
@@ -554,6 +559,7 @@ export function PrintDialog({
               className={s.primary}
               disabled={
                 busy ||
+                !storage ||
                 uncertain ||
                 !hasDocument ||
                 addressChanged ||

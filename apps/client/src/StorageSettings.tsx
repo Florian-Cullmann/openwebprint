@@ -4,7 +4,7 @@ import { FolderOpen } from 'lucide-react';
 import { api } from './api';
 import { Spinner } from './ui';
 import s from './App.module.css';
-export function StorageSettings({ demo }: { demo: boolean }) {
+export function StorageSettings({ demo, changed }: { demo: boolean; changed: () => void }) {
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -26,6 +26,7 @@ export function StorageSettings({ demo }: { demo: boolean }) {
       });
       setPath(result.scanRoot);
       setSaved(true);
+      changed();
     } catch (e) {
       setError((e as Error).message);
     } finally {
