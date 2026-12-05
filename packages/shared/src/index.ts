@@ -279,6 +279,20 @@ export const retentionSchema = z
   })
   .strict();
 export type RetentionPolicy = z.infer<typeof retentionSchema>;
+export interface StorageVolume {
+  paths: { path: string; kind: 'data' | 'current-scan' | 'previous-scan' }[];
+  freeBytes: number | null;
+  low: boolean;
+}
+export interface StorageUsage {
+  measuredAt: string;
+  stale: boolean;
+  documentBytes: number;
+  documentsPartial: boolean;
+  volumesPartial: boolean;
+  volumes: StorageVolume[];
+}
+export type StorageAvailability = 'available' | 'low' | 'unavailable';
 export interface RetentionImpact {
   scans: number;
   prints: number;

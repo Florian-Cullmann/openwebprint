@@ -23,6 +23,7 @@ const { values, positionals } = parseArgs({
     root: { type: 'string', default: defaultRoot() },
     port: { type: 'string' },
     instance: { type: 'string' },
+    archive: { type: 'string' },
     'no-open': { type: 'boolean' },
     'no-autostart': { type: 'boolean' },
     'no-shortcuts': { type: 'boolean' },
@@ -34,6 +35,7 @@ if (/[\x00-\x1f\x7f]/.test(root))
   throw new Error('The installation path must not contain control characters.');
 const app = join(root, 'app');
 const statePath = join(root, 'running.json');
+const lockPath = join(root, 'operation.lock');
 const configPath = join(root, 'config.json');
 const source = resolve(import.meta.dirname, '../..');
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -245,6 +247,11 @@ async function serve() {
   delete process.env.HOST_DISCOVERY_FILE;
   process.chdir(app);
   try {
+    // The launcher owns the operation lock through startup. If it exited
+    // before this child published running.json, do not open SQLite behind a
+    // newer launcher (which might already have confirmed that we're offline).
+    if ((await readFile(lockPath, 'utf8')) !== String(process.ppid))
+      throw new Error('The launcher no longer owns the startup lock. Use start again.');
     await import(pathToFileURL(join(app, 'apps/server/dist/index.js')).href);
     ready = true;
   } catch (error) {
@@ -256,22 +263,21 @@ async function serve() {
 
 async function lock() {
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const path = join(root, 'operation.lock');
   for (let attempt = 0; attempt < 60; attempt++) {
     try {
-      const file = await open(path, 'wx', 0o600);
+      const file = await open(lockPath, 'wx', 0o600);
       await file.writeFile(String(process.pid));
       await file.close();
-      return () => rm(path, { force: true });
+      return () => rm(lockPath, { force: true });
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       try {
-        const pid = Number(await readFile(path, 'utf8'));
+        const pid = Number(await readFile(lockPath, 'utf8'));
         if (Number.isInteger(pid) && pid > 0) {
           try {
             process.kill(pid, 0);
           } catch (e) {
-            if (e.code === 'ESRCH') await rm(path, { force: true });
+            if (e.code === 'ESRCH') await rm(lockPath, { force: true });
           }
         }
       } catch (e) {
@@ -280,7 +286,7 @@ async function lock() {
       await sleep(500);
     }
   }
-  throw new Error(`Another installer or launcher is busy. Try again later. Lock: ${path}`);
+  throw new Error(`Another installer or launcher is busy. Try again later. Lock: ${lockPath}`);
 }
 
 async function availablePort(port) {
@@ -403,16 +409,22 @@ async function main() {
   if (!['linux', 'darwin'].includes(process.platform))
     throw new Error('Supported operating systems: Linux and macOS.');
   const action = positionals[0] || 'install';
-  if (positionals.length > 1)
-    throw new Error(
-      'Expected one command: install, open, start, stop, status, hardware, or uninstall.',
-    );
+  const commands = 'install, open, start, stop, status, hardware, backup, restore, or uninstall';
+  if (positionals.length > 1) throw new Error(`Expected one command: ${commands}.`);
   if (action === 'install') return install();
   if (action === 'serve') return serve();
   if (action === 'hardware') {
     const report = await hardware();
     if (!report.ready) process.exitCode = 2;
     return;
+  }
+  if (action === 'backup' || action === 'restore') {
+    if (!values.archive || /[\x00-\x1f\x7f]/.test(values.archive))
+      throw new Error(`Use ${action} --archive PATH.`);
+    if (await control()) throw new Error(`Stop openwebprint before running ${action}.`);
+    const { createBackup, restoreBackup } = await import('./backup.mjs');
+    const archive = resolve(values.archive);
+    return action === 'backup' ? createBackup(root, archive) : restoreBackup(root, source, archive);
   }
   if (action === 'stop') {
     await stop();
@@ -444,9 +456,7 @@ async function main() {
     if (action === 'open') await browser((await config()).port);
     return;
   }
-  throw new Error(
-    'Unknown command. Use install, open, start, stop, status, hardware, or uninstall.',
-  );
+  throw new Error(`Unknown command. Use ${commands}.`);
 }
 
 let unlock;

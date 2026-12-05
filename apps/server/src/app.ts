@@ -31,7 +31,7 @@ import { Store, storedScanPages } from './store.js';
 import { Auth } from './auth.js';
 import { Workspace } from './workspace.js';
 import type { Provider } from './providers/types.js';
-import { AppError } from './errors.js';
+import { AppError, storageError } from './errors.js';
 import { retentionPolicy } from './retention.js';
 import { MAX_UPLOAD, normalizeDocument, renderScanPage } from './documents.js';
 
@@ -92,8 +92,9 @@ export async function createApp(
         ...publicErrorBody('Please check your input.'),
         details: error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
       });
-    if (error instanceof AppError)
-      return reply.code(error.statusCode).send(publicErrorBody(error.message));
+    const knownError = storageError(error) ?? error;
+    if (knownError instanceof AppError)
+      return reply.code(knownError.statusCode).send(publicErrorBody(knownError.message));
     const e = error as { statusCode?: number; code?: string };
     if (e.statusCode && e.statusCode < 500)
       return reply.code(e.statusCode).send({
@@ -199,6 +200,13 @@ export async function createApp(
     return workspace.saveStorage(path, true);
   });
   app.get('/api/storage', async () => ({ path: workspace.scanRoot }));
+  app.get('/api/storage/usage', async () => workspace.storage.summary(workspace.scanRoot));
+  app.get('/api/storage/availability', async (req) => {
+    const { operation, jobId } = z
+      .object({ operation: z.enum(['scan', 'print']), jobId: z.uuid().optional() })
+      .parse(req.query);
+    return { status: await workspace.storageAvailability(operation, jobId) };
+  });
   app.put('/api/storage', async (req) => {
     const { path } = z.object({ path: z.string().trim().min(1).max(1024) }).parse(req.body);
     return workspace.saveStorage(path);

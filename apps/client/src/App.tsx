@@ -36,6 +36,7 @@ import { Brand } from './Brand';
 import { SetupScreen } from './SetupScreen';
 import { HardwareDiagnostics } from './HardwareDiagnostics';
 import { StorageSettings } from './StorageSettings';
+import { StorageUsage } from './StorageUsage';
 import { RetentionSettings } from './RetentionSettings';
 import { JobPreviewDialog } from './JobPreviewDialog';
 import { JobHistory } from './JobHistory';
@@ -95,6 +96,7 @@ export function App() {
   const [query, setQuery] = useState('');
   const [jobFilter, setJobFilter] = useState<JobFilter>('all');
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [folderRevision, setFolderRevision] = useState(0);
   const [scanLayout, setScanLayout] = useState<'grid' | 'list'>(() =>
     readPreference('owp-scan-layout') === 'list' ? 'list' : 'grid',
   );
@@ -807,7 +809,11 @@ export function App() {
                       <SettingsCard icon={<Bell size={20} />} title={t('Job notifications')}>
                         <NotificationSettings notifications={notifications} />
                       </SettingsCard>
-                      <StorageSettings demo={demo} />
+                      <StorageSettings
+                        demo={demo}
+                        changed={() => setFolderRevision((revision) => revision + 1)}
+                      />
+                      <StorageUsage folderRevision={folderRevision} />
                       <RetentionSettings />
                       <SettingsCard
                         icon={<ShieldCheck size={20} />}

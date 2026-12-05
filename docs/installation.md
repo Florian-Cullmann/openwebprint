@@ -87,7 +87,7 @@ Inside this directory:
 - `logs/server.log`: server startup and request logs. Stop the app before rotating or deleting this log.
 - `openwebprint`: local management command.
 
-Files are created with private permissions. External scan folders selected in the browser are outside `data/` and need their own backup. The application deliberately remains on loopback; use the [self-hosting instructions](self-hosting.md) for a separately managed LAN/HTTPS deployment.
+Files are created with private permissions. External scan folders selected in the browser may be outside `data/`. The native backup includes their referenced documents, but not unrelated files. The application deliberately remains on loopback; use the [self-hosting instructions](self-hosting.md) for a separately managed LAN/HTTPS deployment.
 
 For example, manage the default installation locally with:
 
@@ -106,9 +106,38 @@ A private loopback endpoint authenticates both control requests and responses. I
 
 Startup writes the private controller state completely before publishing `running.json`, so launchers cannot read partially written JSON. Publication requires hard-link support within the installation directory (standard Linux/macOS filesystems support this) and refuses to overwrite an existing instance's state. Invalid existing state remains an explicit error; it is not silently treated as a stopped application.
 
+## Offline backup and restore
+
+Use the native launcher for Linux/macOS installations. For Docker or installations run from source, see [self-hosted backups](self-hosting.md#storage-backups-and-access-recovery).
+
+```sh
+# On macOS, use "$HOME/Library/Application Support/openwebprint" instead.
+root="${XDG_DATA_HOME:-$HOME/.local/share}/openwebprint"
+"$root/openwebprint" stop
+"$root/openwebprint" backup --archive "$HOME/openwebprint-backup.zip"
+```
+
+Choose a new archive filename outside the installation directory. Backup and restore refuse to run while the instance is active, including when the controller cannot respond but its process still exists. Keep other writers off the data and scan folders for the duration.
+
+The ZIP contains a standalone SQLite snapshot, `config.json`, and all saved documents and recovery pages referenced by the database. Its `manifest.json` records the archive format, exact application version, external scan folders (including old locations still referenced by jobs), and SHA-256 checksums. Missing referenced files cause backup to fail. Unreferenced files, unfinished scans, thumbnail caches, logs, application files, and the CUPS spool are excluded. Copy any unrelated files in external folders separately. Back up or recreate system CUPS queues and scanner configuration separately when moving to another host.
+
+**Backups contain private documents, password hashes, and account and device data.** The ZIP is private to the account that creates it, not encrypted. Store it in protected, preferably encrypted storage. The checksums detect damage, not tampering; restore only a backup from a trusted source.
+
+To restore, verify and extract the **same release version** for the target OS and CPU. Run the following from the extracted package directory against a new or empty installation directory:
+
+```sh
+target="$HOME/openwebprint-recovered"
+./runtime/node scripts/install/manage.mjs --root "$target" restore --archive "$HOME/openwebprint-backup.zip"
+./runtime/node scripts/install/manage.mjs --root "$target" install --no-open --no-shortcuts --no-autostart
+```
+
+Restore checks versions, file checksums and SQLite integrity before publishing the private configuration and data. It does not start the app or change the old installation. The install step starts the restored instance; keep the old instance stopped if it uses the same port, or pass `--port NUMBER` to install. If an interruption leaves the chosen target nonempty, use a fresh directory rather than installing over a partial restore.
+
+External documents and the configured external scan location are relocated under the target's private `data/restored-scans-…/`; the original folders are not written to. To use a different folder for future scans, change it in Settings after starting. Users sign in again with their existing credentials. Restored jobs keep their history and saved documents, but old CUPS job IDs are detached and no work is sent to devices. Check the original print queue for any jobs it already accepted. Retention still applies to restored documents.
+
 ## Updates and removal
 
-**Before updating, stop openwebprint and back up `data/`, `config.json`, and any external scan folders.** Run the installation commands again to update. The installer stages the new application before stopping the current process, replaces only application files, preserves configuration and documents, and checks that the new server starts. If startup fails, inspect `logs/server.log`; `app.previous/` remains available for diagnosis. Database migrations can require the new version, so reverting application files alone is not a supported database rollback. Restore a matching backup if reverting an upgrade.
+**Before updating, stop openwebprint and create an [offline backup](#offline-backup-and-restore).** On older releases without the backup command, save `data/`, `config.json`, and all external scan folders together while stopped. Run the installation commands again to update. The installer stages the new application before stopping the current process, replaces only application files, preserves configuration and documents, and checks that the new server starts. If startup fails, inspect `logs/server.log`; `app.previous/` remains available for diagnosis. Database migrations can require the new version, so reverting application files alone is not a supported database rollback. Restore a matching backup if reverting an upgrade.
 
 Use a specific release when needed:
 
@@ -130,6 +159,6 @@ For an installation without internet access, transfer the matching release `.tar
 
 `npm run package:release` builds a package for the current OS/CPU after `npm run build`. It installs only production server dependencies using the committed npm lockfile, downloads the pinned Node.js runtime from nodejs.org, verifies its published SHA-256 checksum, and retains the Node/dependency licenses. It does not ship npm or build tools. Native dependencies are resolved on each target runner.
 
-CI builds and smoke-tests all four Linux/macOS OS/CPU combinations, including a path containing spaces. The package test verifies real production assets, first-run demo setup, native image-to-PDF conversion, authenticated process control, port conflicts, restart, update with persistent data, reinstall, and uninstall. CI also creates/removes the native shortcuts in its disposable runner account. The initial packaged install also runs noninteractive prerequisite checks without OS changes; subsequent lifecycle checks explicitly skip them. Controlled OS fixtures exercise Linux/macOS missing/present software, consent refusal, package/service failures and recovery on all four CI runners. These are application/installation checks, not physical hardware tests or a reboot/login certification. Actual package-manager/service integration is exercised separately in disposable CI runners; see [hardware setup validation](validation/issue-72-hardware-setup.md).
+CI builds and smoke-tests all four Linux/macOS OS/CPU combinations, including a path containing spaces. The package test verifies real production assets, first-run demo setup, native image-to-PDF conversion, authenticated process control, port conflicts, restart, update with persistent data, reinstall, and uninstall. The same test exercises offline backup and restore, including corrupt archives, external scans, and a download from the restored instance. CI also creates/removes the native shortcuts in its disposable runner account. The initial packaged install also runs noninteractive prerequisite checks without OS changes; subsequent lifecycle checks explicitly skip them. Controlled OS fixtures exercise Linux/macOS missing/present software, consent refusal, package/service failures and recovery on all four CI runners. These are application/installation checks, not physical hardware tests or a reboot/login certification. Actual package-manager/service integration is exercised separately in disposable CI runners; see [hardware setup validation](validation/issue-72-hardware-setup.md).
 
 To publish, prepare the root/workspace versions, lockfile, install commands, and release notes on a dedicated release branch. Merge its PR after checks pass, then push a matching version tag (for example, `v0.1.0-beta.4`) pointing to that tested `main` commit. The release workflow rebuilds and tests the four packages and publishes them with SHA-256 files and the shell installer. Tag/package versions must match. Publishing a prerelease does not replace GitHub's latest stable release: prerelease install commands must pin both the installer download URL and `OPENWEBPRINT_VERSION`. After the workflow publishes the assets, replace the generated release notes with the reviewed file under `docs/releases/`. Node runtime updates require changing the pinned version in `scripts/package-release.mjs`; rebuild every target and rerun the package checks.

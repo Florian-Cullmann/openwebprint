@@ -14,7 +14,7 @@ import sharp from 'sharp';
 import { readFile, lstat, writeFile } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
 import type { StoredScanPage } from './store.js';
-import { AppError } from './errors.js';
+import { AppError, storageError } from './errors.js';
 import {
   blankPageSensitivities,
   MAX_SCAN_PIXELS,
@@ -287,8 +287,8 @@ export async function exportScanPages(
       const page = pdf.addPage([width, height]);
       png.draw(page, 0, 0, width, height);
       page.setRotation(degrees(source.rotation));
-      if (index === 0)
-        await sharp(image, { limitInputPixels: MAX_SCAN_PIXELS })
+      if (index === 0) {
+        const preview = await sharp(image, { limitInputPixels: MAX_SCAN_PIXELS })
           .rotate(source.rotation)
           .resize({
             width: SCAN_THUMBNAIL_SIZE,
@@ -297,11 +297,13 @@ export async function exportScanPages(
             withoutEnlargement: true,
           })
           .png()
-          .toFile(previewPath);
+          .toBuffer();
+        await writeFile(previewPath, preview, { mode: 0o600 });
+      }
     }
     await writeFile(pdfPath, await pdf.save(), { mode: 0o600 });
   } catch (error) {
-    const knownError = scanDecodeError(error);
+    const knownError = storageError(error) ?? scanDecodeError(error);
     if (knownError) throw knownError;
     throw new AppError(
       422,

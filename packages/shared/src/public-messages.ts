@@ -207,6 +207,9 @@ export const publicMessages = {
   server_restarted:
     'The server restarted during this operation. Check the device before trying again.',
   print_submission_failed: 'Print submission failed.',
+  storage_full: 'Server storage is full or its quota was reached. Free space and try again.',
+  storage_full_after_print:
+    'Print status could not be saved because server storage is full. Check the printer before trying again.',
   scan_failed: 'Scan failed.',
   scan_canceled:
     'Scan canceled. New pages from this operation were discarded. Previously saved pages were kept.',
