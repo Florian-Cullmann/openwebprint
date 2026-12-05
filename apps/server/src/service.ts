@@ -35,7 +35,7 @@ import {
   type ScanMargins,
   type ScanSources,
 } from '@openwebprint/shared';
-import { AppError, missingDevice } from './errors.js';
+import { AppError, missingDevice, storageError, STORAGE_FULL_AFTER_PRINT } from './errors.js';
 import {
   Store,
   publicJob,
@@ -107,6 +107,9 @@ export class Service {
   readonly filesDir: string;
   private tasks = new Set<Promise<void>>();
   private activeJobs = new Set<string>();
+  // SQLite can run out of space even when external scan storage is writable.
+  // Keep the final state readable and retry the metadata write after space is freed.
+  private deferredStorageUpdates = new Map<string, StoredJob>();
   private configuring = new Map<string, Set<string>>(); // Device ID -> reserved destinations.
   private deviceUsers = new Map<string, number>();
   private activeScanners = new Set<string>();
@@ -167,9 +170,10 @@ export class Service {
       if (
         job &&
         !this.activeJobs.has(job.id) &&
+        !this.deferredStorageUpdates.has(job.id) &&
         (terminal.has(job.status) || (job.kind === 'print' && job.status === 'unknown')) &&
         expired(job, retentionPolicy(this.store)) &&
-        (job.hasFile || job.scanRecovery)
+        (job.hasFile || job.scanRecovery || job.scanWorkPath)
       ) {
         // Lock synchronously before filesystem awaits so an edit/append cannot race deletion.
         this.activeJobs.add(job.id);
@@ -187,7 +191,13 @@ export class Service {
     }
   }
   publicJob(job: StoredJob) {
-    return publicJob(job, retentionPolicy(this.store));
+    const deferred = this.deferredStorageUpdates.get(job.id);
+    return publicJob(
+      deferred?.kind === 'print'
+        ? { ...deferred, status: 'unknown', error: STORAGE_FULL_AFTER_PRINT }
+        : (deferred ?? job),
+      retentionPolicy(this.store),
+    );
   }
   availableJob(id: string) {
     const job = this.job(id);
@@ -603,10 +613,18 @@ export class Service {
     const normalized = await selectPrintPages(await document(), options);
     const title = name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 120) || 'Document';
     const job = this.createJob(device, 'print', title, options);
-    job.filePath = join(this.filesDir, `${job.id}.pdf`);
-    await writeFile(job.filePath, normalized, { mode: 0o600 });
-    job.hasFile = true;
-    this.store.putJob(job);
+    const filePath = join(this.filesDir, `${job.id}.pdf`);
+    job.filePath = filePath;
+    try {
+      await writeFile(filePath, normalized, { mode: 0o600, flag: 'wx' });
+      job.hasFile = true;
+      this.store.putJob(job);
+    } catch (error) {
+      // Nothing has been submitted to CUPS yet. Remove an incomplete PDF.
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST')
+        await rm(filePath, { force: true }).catch(() => {});
+      throw error;
+    }
     this.activeJobs.add(job.id);
     try {
       // The PDF already contains the selection. Providers must not filter it again.
@@ -621,8 +639,8 @@ export class Service {
     } finally {
       this.activeJobs.delete(job.id);
       job.updatedAt = new Date().toISOString();
-      this.store.putJob(job);
     }
+    this.finishJob(job);
     return this.publicJob(job);
   }
   async scanSources(deviceId: string, source?: string, refresh = false) {
@@ -772,8 +790,8 @@ export class Service {
     job.scanWorkPath = join(job.scanDirectory, randomUUID());
     job.status = 'processing';
     job.error = undefined;
-    this.activeJobs.add(job.id);
     this.store.putJob(job);
+    this.activeJobs.add(job.id);
   }
   private editableScan(job: StoredJob) {
     this.availableJob(job.id);
@@ -782,7 +800,8 @@ export class Service {
       !job.hasFile ||
       job.status !== 'completed' ||
       !!job.scanRecovery ||
-      this.activeJobs.has(job.id)
+      this.activeJobs.has(job.id) ||
+      this.deferredStorageUpdates.has(job.id)
     )
       throw new AppError(409, 'Wait for a completed scan with available pages.');
   }
@@ -791,7 +810,6 @@ export class Service {
     const filePath = join(job.scanWorkPath!, 'document.pdf');
     const previewPath = join(job.scanWorkPath!, 'preview.png');
     await exportScanPages(pages, filePath, previewPath);
-    await chmod(previewPath, 0o600);
     // Publication is synchronous from this check through putJob. Cancellation
     // either discards the whole new operation or observes the committed result.
     signal?.throwIfAborted();
@@ -828,7 +846,7 @@ export class Service {
       ]
         .filter(Boolean)
         .join(' ');
-      this.store.putJob(job);
+      this.finishJob(job);
     }
   }
   private async failScan(job: StoredJob, error: unknown, signal?: AbortSignal) {
@@ -837,17 +855,40 @@ export class Service {
       job.scanWorkPath = job.scanRecovery.directory;
       job.scanRecovery = undefined;
     }
-    if (job.scanWorkPath) await rm(job.scanWorkPath, { recursive: true, force: true });
-    job.scanWorkPath = undefined;
+    const insufficientStorage = storageError(error);
+    if (job.scanWorkPath) {
+      try {
+        await rm(job.scanWorkPath, { recursive: true, force: true });
+        job.scanWorkPath = undefined;
+      } catch (cleanupError) {
+        if (!insufficientStorage) throw cleanupError;
+        // Keep the private path referenced so deletion/expiry can retry cleanup.
+      }
+    }
     job.status = job.hasFile ? 'completed' : signal?.aborted ? 'canceled' : 'failed';
     job.error = signal?.aborted
       ? 'Scan canceled. New pages from this operation were discarded. Previously saved pages were kept.'
-      : error instanceof Error
-        ? error.message
-        : 'Scan failed.';
-    if (!job.hasFile && !job.scanRecovery) await this.removeFiles(job);
+      : (insufficientStorage?.message ?? (error instanceof Error ? error.message : 'Scan failed.'));
+    if (!job.hasFile && !job.scanRecovery) {
+      try {
+        await this.removeFiles(job);
+      } catch (cleanupError) {
+        if (!insufficientStorage) throw cleanupError;
+      }
+    }
     job.updatedAt = new Date().toISOString();
-    this.store.putJob(job);
+    this.finishJob(job);
+  }
+  private finishJob(job: StoredJob) {
+    try {
+      this.store.putJob(job);
+      this.deferredStorageUpdates.delete(job.id);
+      return true;
+    } catch (error) {
+      if (!storageError(error)) throw error;
+      this.deferredStorageUpdates.set(job.id, job);
+      return false;
+    }
   }
   private async performScan(
     job: StoredJob,
@@ -886,8 +927,9 @@ export class Service {
       }
       await this.publishScan(job, pages, signal);
     } catch (error) {
-      if (!signal.aborted) await this.collectRecovery(job, options, error);
-      await this.failScan(job, error, signal);
+      const failure = storageError(error) ?? error;
+      if (!signal.aborted) await this.collectRecovery(job, options, failure);
+      await this.failScan(job, failure, signal);
     }
   }
   private async collectRecovery(job: StoredJob, options: ScanOptions, error: unknown) {
@@ -935,7 +977,7 @@ export class Service {
   resolveRecovery(id: string, revision: string, action: 'keep' | 'discard') {
     const job = this.job(id);
     const recovery = job.scanRecovery;
-    if (this.activeJobs.has(id) || !terminal.has(job.status))
+    if (this.activeJobs.has(id) || this.deferredStorageUpdates.has(id) || !terminal.has(job.status))
       throw new AppError(409, 'Wait for the current scan operation to finish.');
     if (!recovery || recovery.revision !== revision || recovery.baseRevision !== job.scanRevision)
       throw new AppError(409, 'This recovery changed. Reopen the scan before trying again.');
@@ -968,7 +1010,7 @@ export class Service {
           job.scanWorkPath = undefined;
           job.status = previousStatus;
           job.error = recovery.error;
-          this.store.putJob(job);
+          this.finishJob(job);
           // Publication failed: the previous PDF, revision and recovery remain intact.
           throw error;
         }
@@ -988,7 +1030,7 @@ export class Service {
     const { title, previousTitle } = renameScanSchema.parse(input);
     const job = this.job(id);
     if (job.kind !== 'scan') throw new AppError(400, 'Only scans can be renamed.');
-    if (this.activeJobs.has(id) || !terminal.has(job.status))
+    if (this.activeJobs.has(id) || this.deferredStorageUpdates.has(id) || !terminal.has(job.status))
       throw new AppError(409, 'Wait for the scan operation to finish before renaming.');
     if (job.title !== previousTitle)
       throw new AppError(409, 'This scan title changed. Reopen it before renaming.');
@@ -1107,6 +1149,7 @@ export class Service {
     return this.polling;
   }
   private async pollJobs() {
+    for (const job of this.deferredStorageUpdates.values()) if (!this.finishJob(job)) break;
     await Promise.all(
       this.store
         .jobs(this.mode)
@@ -1132,7 +1175,7 @@ export class Service {
     );
   }
   job(id: string) {
-    const job = this.store.job(id, this.mode);
+    const job = this.deferredStorageUpdates.get(id) ?? this.store.job(id, this.mode);
     if (!job) throw new AppError(404, 'Job not found.');
     return job;
   }
@@ -1159,12 +1202,16 @@ export class Service {
     current.status = 'canceled';
     current.error = undefined;
     current.updatedAt = new Date().toISOString();
-    this.store.putJob(current);
+    this.finishJob(current);
     return this.publicJob(current);
   }
   async deleteJob(id: string) {
     const job = this.job(id);
-    if (this.activeJobs.has(id) || (!terminal.has(job.status) && job.status !== 'unknown'))
+    if (
+      this.activeJobs.has(id) ||
+      this.deferredStorageUpdates.has(id) ||
+      (!terminal.has(job.status) && job.status !== 'unknown')
+    )
       throw new AppError(409, 'Active jobs cannot be deleted.');
     this.activeJobs.add(id);
     try {
@@ -1182,6 +1229,7 @@ export class Service {
     await Promise.allSettled(this.thumbnailTasks.values());
     await this.polling;
     await this.cleanup;
+    this.deferredStorageUpdates.clear();
     this.deviceCache = undefined;
   }
 }

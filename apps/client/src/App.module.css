@@ -563,6 +563,27 @@
   padding: 25px 0;
   border-bottom: 1px solid var(--line);
 }
+.storageVolumes {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.storageVolumes ul {
+  padding-inline-start: 20px;
+  margin-top: 4px;
+}
+.storageVolumes code {
+  overflow-wrap: anywhere;
+}
+.storageLinks {
+  display: flex;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+}
+:global(#document-retention) {
+  scroll-margin-top: 20px;
+}
 .settingsCard:first-child {
   padding-top: 0;
 }
