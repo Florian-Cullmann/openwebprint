@@ -1,5 +1,7 @@
 import {
   PDFDocument,
+  PDFName,
+  PDFNumber,
   PDFRawStream,
   concatTransformationMatrix,
   degrees,
@@ -10,6 +12,7 @@ import {
 } from 'pdf-lib';
 import sharp from 'sharp';
 import { readFile, lstat, writeFile } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
 import type { StoredScanPage } from './store.js';
 import { AppError, storageError } from './errors.js';
 import {
@@ -18,6 +21,7 @@ import {
   SCAN_SIZE_ERROR,
   resolvePrintPages,
   type PrintOptions,
+  type PrintScaling,
 } from '@openwebprint/shared';
 
 export const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -31,6 +35,19 @@ export async function selectPrintPages(buffer: Buffer, options: PrintOptions): P
   } catch (error) {
     throw new AppError(400, (error as Error).message);
   }
+  if (options.scaling === 'actual-size') {
+    for (const number of pages) {
+      // CUPS PDF filters don't consistently honor non-default PDF user units.
+      const unit = source.context.lookup(
+        source.getPage(number - 1).node.get(PDFName.of('UserUnit')),
+      );
+      if (unit !== undefined && (!(unit instanceof PDFNumber) || unit.asNumber() !== 1))
+        throw new AppError(
+          422,
+          'Actual size is unavailable for PDFs with custom page units. Use a standard PDF or choose Fit to page.',
+        );
+    }
+  }
   // Preserve the original bytes for all-page submissions, including saved large scans.
   if (pages.length === source.getPageCount()) return buffer;
   const selected = await PDFDocument.create();
@@ -42,7 +59,11 @@ export async function selectPrintPages(buffer: Buffer, options: PrintOptions): P
   return Buffer.from(await selected.save());
 }
 
-export async function normalizeDocument(buffer: Buffer, claimedType: string): Promise<Buffer> {
+export async function normalizeDocument(
+  buffer: Buffer,
+  claimedType: string,
+  scaling?: PrintScaling,
+): Promise<Buffer> {
   if (buffer.length === 0 || buffer.length > MAX_UPLOAD)
     throw new AppError(413, 'The file must be between 1 byte and 25 MB.');
   if (buffer.subarray(0, 5).toString() === '%PDF-') {
@@ -74,17 +95,63 @@ export async function normalizeDocument(buffer: Buffer, claimedType: string): Pr
   if ((!png && !jpeg) || claimedType !== (png ? 'image/png' : 'image/jpeg'))
     throw new AppError(415, 'Only valid PDF, PNG and JPEG files are allowed.');
   try {
-    const image = await sharp(buffer, { limitInputPixels: 40_000_000 })
+    const input = sharp(buffer, { limitInputPixels: 40_000_000 });
+    const metadata = scaling === 'actual-size' ? await input.metadata() : undefined;
+    const { data: image, info } = await input
       .rotate()
       .flatten({ background: '#fff' })
       .png()
-      .toBuffer();
-    return await imageToPdf(image);
+      .toBuffer({ resolveWithObject: true });
+    if (!metadata) return await imageToPdf(image);
+    // PNG's pHYs is authoritative. For JPEG, libvips reads JFIF/EXIF density
+    // and writes both axes to the intermediate PNG. Without an explicit unit,
+    // a decoder default or a pixel aspect ratio is not a physical resolution.
+    const density = png
+      ? pngPixelsPerMetre(buffer)
+      : metadata.resolutionUnit && metadata.density
+        ? pngPixelsPerMetre(image)
+        : undefined;
+    if (density) {
+      // Auto-orient rotates the pixels but does not rotate libvips' density fields.
+      const [x, y] = (metadata.orientation ?? 1) >= 5 ? [density[1], density[0]] : density;
+      const inchesPerMetre = 1000 / 25.4;
+      const width = (info.width * 72 * inchesPerMetre) / x;
+      const height = (info.height * 72 * inchesPerMetre) / y;
+      // Do not emit pages outside the PDF page-size limit without custom UserUnit.
+      if (width >= 3 && height >= 3 && width <= 14_400 && height <= 14_400)
+        return await imageToPdf(image, [width, height]);
+    }
   } catch {
     throw new AppError(422, 'The image is damaged or exceeds 40 megapixels.');
   }
+  throw new AppError(
+    422,
+    'This image does not have a usable physical size. Use a PDF or choose Fit to page.',
+  );
 }
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function pngPixelsPerMetre(png: Buffer): [number, number] | undefined {
+  for (let offset = 8; offset + 12 <= png.length;) {
+    const length = png.readUInt32BE(offset);
+    const end = offset + length + 12;
+    if (end > png.length) return;
+    const type = png.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT' || type === 'IEND') return;
+    if (type === 'pHYs') {
+      if (
+        length !== 9 ||
+        png[offset + 16] !== 1 ||
+        crc32(png.subarray(offset + 4, end - 4)) !== png.readUInt32BE(end - 4)
+      )
+        return;
+      const x = png.readUInt32BE(offset + 8);
+      const y = png.readUInt32BE(offset + 12);
+      if (x > 0 && y > 0) return [x, y];
+      return;
+    }
+    offset = end;
+  }
+}
 interface EmbeddedImage {
   width: number;
   height: number;
@@ -164,9 +231,13 @@ async function embedPng(pdf: PDFDocument, png: Buffer): Promise<EmbeddedImage> {
     draw: (page, x, y, width, height) => page.drawImage(image, { x, y, width, height }),
   };
 }
-export async function imageToPdf(image: Buffer): Promise<Buffer> {
+async function imageToPdf(image: Buffer, actualSize?: [number, number]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   const png = await embedPng(pdf, image);
+  if (actualSize) {
+    png.draw(pdf.addPage(actualSize), 0, 0, ...actualSize);
+    return Buffer.from(await pdf.save());
+  }
   const page = pdf.addPage([595.28, 841.89]);
   const scale = Math.min(555.28 / png.width, 801.89 / png.height);
   const width = png.width * scale;

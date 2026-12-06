@@ -25,6 +25,8 @@ import type {
   Snapshot,
 } from '@openwebprint/shared';
 import {
+  ACTUAL_SIZE_UNSUPPORTED,
+  DEFAULT_PRINT_SCALING,
   MAX_SCAN_PAGES,
   SCAN_MARGINS_ERROR,
   SCAN_MARGINS_UNSUPPORTED,
@@ -507,7 +509,7 @@ export class Service {
     return this.useDevice(deviceId, () =>
       this.submitPrint(
         deviceId,
-        () => normalizeDocument(data, mime),
+        () => normalizeDocument(data, mime, options.scaling),
         name,
         options,
         expectedAddress,
@@ -610,9 +612,12 @@ export class Service {
     ) {
       throw new AppError(400, 'This device does not support the selected print options.');
     }
+    const scaling = options.scaling ?? DEFAULT_PRINT_SCALING;
+    if (scaling === 'actual-size' && !caps.printScaling?.includes(scaling))
+      throw new AppError(409, ACTUAL_SIZE_UNSUPPORTED);
     const normalized = await selectPrintPages(await document(), options);
     const title = name.replace(/[\x00-\x1f\x7f/\\]/g, '_').slice(0, 120) || 'Document';
-    const job = this.createJob(device, 'print', title, options);
+    const job = this.createJob(device, 'print', title, { ...options, scaling });
     const filePath = join(this.filesDir, `${job.id}.pdf`);
     job.filePath = filePath;
     try {
@@ -628,7 +633,7 @@ export class Service {
     this.activeJobs.add(job.id);
     try {
       // The PDF already contains the selection. Providers must not filter it again.
-      const providerOptions = { ...options };
+      const providerOptions = { ...options, scaling };
       delete providerOptions.pageRanges;
       delete providerOptions.pageParity;
       job.externalId = await this.provider.print(device, job.filePath, title, providerOptions);

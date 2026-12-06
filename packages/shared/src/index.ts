@@ -3,9 +3,16 @@ export { resolvePrintPages, formatPrintPages } from './print-pages.js';
 
 export const PRINT_COLOR_MODES = ['monochrome', 'color'] as const;
 export const PRINT_SIDES = ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge'] as const;
+export const DEFAULT_PRINT_SCALING = 'fit-to-page';
+export const printScalingSchema = z.enum([DEFAULT_PRINT_SCALING, 'actual-size']);
+export type PrintScaling = z.infer<typeof printScalingSchema>;
+export const ACTUAL_SIZE_UNSUPPORTED =
+  'This printer does not report support for actual size. Choose another printer or scaling option.';
 export const printOptionsSchema = z.object({
   pageRanges: z.string().max(2000).optional(),
   pageParity: z.enum(['all', 'odd', 'even']).optional(),
+  // Omission still parses to a default; legacy saved job JSON can lack this field.
+  scaling: printScalingSchema.default(DEFAULT_PRINT_SCALING).optional(),
   copies: z.number().int().min(1).max(99).default(1),
   color: z.enum(PRINT_COLOR_MODES).default('monochrome'),
   sides: z.enum(PRINT_SIDES).default('one-sided'),
@@ -130,6 +137,8 @@ export interface Capabilities {
   colorModes?: PrintOptions['color'][];
   // Undefined means unavailable; an empty array means no supported application sides.
   sides?: PrintOptions['sides'][];
+  // Exact scaling modes advertised by the CUPS queue; legacy fitting is still available.
+  printScaling?: PrintScaling[];
   media: PrintOptions['media'][];
 }
 export interface Device {

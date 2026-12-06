@@ -34,6 +34,10 @@ Choose **Print** in a saved scan or retained document preview to select a printe
 
 Print all pages by default, or choose **Custom range** (for example, `1-3, 7`) and optionally filter to odd or even original page numbers. The filter applies within the range; overlapping entries print once in document order. The summary lists the pages per copy before submission. Both the browser and server reject invalid, out-of-bounds, or empty selections. The preview shows the full source document; the retained print PDF contains only the submitted pages. Duplex pairs consecutive selected pages without gaps for skipped pages, leaving a blank back for an unpaired final page. Odd/even filtering is not a manual duplex workflow. See [page selection](images/print-page-selection.png).
 
+**Scaling** defaults to **Fit to page**. Choose **Actual size (100%)** to request the PDF's original dimensions without fitting it to the selected stock. PNG and JPEG uploads need usable physical resolution metadata (DPI); if the image has none, use a PDF with the intended dimensions or choose Fit to page. Actual size is unavailable when the CUPS queue does not advertise it. Content outside the printable area may be clipped even if it fits on the sheet. The document preview does not show the final sheet layout or printer margins.
+
+Jobs show the scaling used for that submission. When reprinting a retained document, scaling applies to the saved PDF, not the original upload. For example, a PNG first printed with Fit to page was already placed on an A4 PDF; upload the original image with Actual size to use its original dimensions.
+
 Single-sided, long-edge duplex, and short-edge duplex are offered only when the printer advertises support. A4, A5, and Letter are available only when supported by its CUPS queue. If sides or paper capabilities cannot be retrieved, printing is blocked instead of guessing. See [printer setup](hardware.md#printers).
 
 ## Scanning and editing

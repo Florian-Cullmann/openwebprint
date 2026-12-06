@@ -48,7 +48,7 @@ import { UsersSettings } from './UsersSettings';
 import { api, post } from './api';
 import { AuthScreen } from './AuthScreen';
 import { DeviceDialog } from './DeviceDialog';
-import { PrintDialog } from './PrintDialog';
+import { PrintDialog, printScalingLabels } from './PrintDialog';
 import { ScanDialog } from './ScanDialog';
 import { DeviceBadge, DeviceIcon, Empty, JobBadge, Modal, Spinner } from './ui';
 import s from './App.module.css';
@@ -1155,7 +1155,7 @@ function JobList({
                       {job.mode === 'demo' ? t('Demo · ') : ''}
                       {job.kind === 'print' ? t('Print job') : t('Scan')}
                       {job.kind === 'print' && 'copies' in job.options
-                        ? ` · ${plural('{count} Copy', '{count} Copies', job.options.copies)}`
+                        ? ` · ${plural('{count} Copy', '{count} Copies', job.options.copies)} · ${t(printScalingLabels[job.options.scaling ?? 'fit-to-page'])}`
                         : ''}
                       {scanList && !job.hasFile
                         ? job.status === 'completed'

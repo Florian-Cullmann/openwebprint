@@ -15,6 +15,7 @@ import {
   deviceInputSchema,
   deviceUpdateSchema,
   printOptionsSchema,
+  printScalingSchema,
   scanOptionsSchema,
   scanChoiceSchema,
   scanMarginsSchema,
@@ -368,6 +369,7 @@ export async function createApp(
     return reply.code(201).send(job);
   });
   app.post('/api/documents/preview', async (req, reply) => {
+    const { scaling } = z.object({ scaling: printScalingSchema.optional() }).parse(req.query);
     let file: { data: Buffer; mime: string } | undefined;
     for await (const part of req.parts()) {
       if (part.type !== 'file' || part.fieldname !== 'file')
@@ -376,7 +378,7 @@ export async function createApp(
       if (part.file.truncated) throw new AppError(413, 'The file exceeds 25 MB.');
     }
     if (!file) throw new AppError(400, 'Choose a file.');
-    const document = await workspace.run(() => normalizeDocument(file.data, file.mime));
+    const document = await workspace.run(() => normalizeDocument(file.data, file.mime, scaling));
     return reply.type('application/pdf').send(document);
   });
   app.post('/api/scans/export', async (req, reply) => {

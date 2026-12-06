@@ -112,6 +112,12 @@ export const publicMessages = {
     'Unable to retrieve supported print sides. Check the CUPS connection.',
   unable_to_retrieve_supported_print_color_modes_check_the:
     'Unable to retrieve supported print color modes. Check the CUPS connection.',
+  print_actual_size_unsupported:
+    'This printer does not report support for actual size. Choose another printer or scaling option.',
+  print_image_physical_size_unavailable:
+    'This image does not have a usable physical size. Use a PDF or choose Fit to page.',
+  print_pdf_custom_page_units:
+    'Actual size is unavailable for PDFs with custom page units. Use a standard PDF or choose Fit to page.',
   this_device_does_not_support_the_selected_print_options:
     'This device does not support the selected print options.',
   the_selected_device_is_not_a_scanner: 'The selected device is not a scanner.',
