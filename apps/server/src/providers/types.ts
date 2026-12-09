@@ -17,7 +17,11 @@ export interface ScanStrip {
 }
 // Request options plus the edges configured for the scanner. Margins are a
 // device setting resolved by the service, never taken from a scan request.
-export type AcquisitionOptions = ScanOptions & { margins?: ScanMargins; strip?: ScanStrip };
+export type AcquisitionOptions = ScanOptions & {
+  margins?: ScanMargins;
+  strip?: ScanStrip;
+  singleSided?: boolean;
+};
 export interface JobUpdate {
   status: JobStatus;
   error?: string;

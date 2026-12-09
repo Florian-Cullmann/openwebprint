@@ -263,6 +263,14 @@ describe('CUPS/SANE contracts (stubbed transport, no physical device claims)', (
       600_000,
       undefined,
     );
+    await provider.scan(scanner, '/private/page-%d.png', {
+      resolution: 300,
+      color: 'Gray',
+      source: 'ADF',
+      batch: true,
+      singleSided: true,
+    });
+    expect(run.mock.calls.at(-1)?.[1]).toContain('--duplex=no');
     await expect(
       provider.scan(scanner, '/private/page.png', { resolution: 300, color: 'Gray' }),
     ).rejects.toThrow('empty');

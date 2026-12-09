@@ -56,13 +56,20 @@ Closing the scan dialog leaves acquisition running; choose **Cancel scan** to st
 
 If a scan submission cannot be confirmed (for example, the connection drops after the server accepts it), scanning may already have started. The dialog blocks further acquisitions and edits. Close it and check **Jobs** and the scanner before starting again or reopening the saved scan to add pages. Retrying can scan or append pages twice. Definite validation rejections still allow you to correct settings and submit again.
 
+### Scan both sides with a single-sided feeder
+
+1. Select the single-sided feeder under **Paper source** and enable **Manual two-sided scan**. Load the fronts according to the feeder marking and choose **Scan fronts**. The sheet limit shown reserves enough room for both sides within the 100-page document limit.
+2. Turn the whole stack over and reload it so the feeder scans the backs. Choose **Scan backs**. You can close the dialog and reopen the draft from **Scans** or **Jobs**, including after a server restart. The draft expires at the date shown.
+3. In **Review page pairs**, step through the sheets. The numbers next to each image show its position in that pass. Choose the back-side order and clockwise rotation to match the originals. If the counts differ, inspect the unpaired pages and explicitly choose to keep them, or discard the backs and scan that pass again.
+4. Choose **Save page pairs** to create the PDF or append the reviewed pages to the existing scan. **Discard draft** removes both passes. If the back pass fails or is canceled, the front pass remains available. A failed pass can also offer complete pages acquired before the failure.
+
 ## Export selected scans
 
 In **Scans**, use the small checkbox at the top-left of a preview to select saved PDFs. The export toolbar appears only once at least one scan is selected; choose **Download ZIP** to hand over those documents together. Clearing the last selection hides the toolbar again. Selection stays across history pages and Grid/List views; review or remove off-page selections before downloading. The limit is 50 PDFs totaling 100 MiB. Changed, expired or missing scans stop the export with an explanation rather than being silently skipped. Clear the selection to start over; leaving Scans or changing mode clears it too. Downloads can be canceled and expire after two minutes (or earlier when a source expires), so use smaller batches on slow connections. Source documents and their retention dates stay unchanged. This exports PDFs as separate ZIP entries; it is not an instance backup.
 
 ## History and previews
 
-Jobs distinguish queued, processing, completed, canceled, failed, and unknown outcomes. Cancel active prints or scans; delete completed records and their files when no longer needed. Jobs submitted outside openwebprint are not imported. Removing a device leaves its CUPS queue intact.
+Jobs distinguish queued, processing, awaiting review, completed, canceled, failed, and unknown outcomes. Cancel active prints or scans; delete completed records and their files when no longer needed. Jobs submitted outside openwebprint are not imported. Removing a device leaves its CUPS queue intact.
 
 - Scan gallery and editor thumbnails fit within **512 × 512 pixels**, without enlarging small pages. Editor images load on demand; cropping still uses original pixels and PDF exports retain their resolution and physical size. Thumbnails are cached on disk in private `DATA_DIR/files/<job-id>.thumbnails` folders, one current crop/rotation variant per requested page. Unchanged pages keep their cached images across reordering and appended scans; obsolete variants are removed after saved edits and at startup. Deletion, expiry, and demo removal also remove these caches. Image responses use `Cache-Control: no-store`, like other private API responses.
 

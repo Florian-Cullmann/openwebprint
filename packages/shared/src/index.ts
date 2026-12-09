@@ -92,6 +92,7 @@ export type DeviceStatus = 'ready' | 'busy' | 'offline' | 'unknown';
 export const JOB_STATUSES = [
   'queued',
   'processing',
+  'awaiting-review',
   'completed',
   'canceled',
   'failed',
@@ -190,6 +191,27 @@ export interface ScanCapabilities {
   colorModes?: string[];
   defaultResolution?: number;
   defaultColorMode?: string;
+}
+// Duplex-only source names (for example "ADF Duplex") acquire both sides in one pass.
+export function singleSidedFeeder(source?: string) {
+  return (
+    !!source &&
+    /adf|document feeder/i.test(source) &&
+    !/duplex|double.sided|both.sides|two.sided/i.test(source)
+  );
+}
+export const duplexPairingSchema = z.strictObject({
+  reverse: z.boolean(),
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  acceptUnmatched: z.boolean(),
+});
+export type DuplexPairing = z.infer<typeof duplexPairingSchema>;
+
+export function pairDuplexPages<T>(fronts: T[], backs: T[], reverse: boolean) {
+  return Array.from({ length: Math.max(fronts.length, backs.length) }, (_, index) => ({
+    front: fronts.at(index),
+    back: index < backs.length ? backs.at(reverse ? backs.length - 1 - index : index) : undefined,
+  }));
 }
 export interface ScanSources extends ScanCapabilities {
   sources: { name: string; feeder: boolean }[];
@@ -317,7 +339,12 @@ export interface Job {
   expiresAt?: string;
   pages?: ScanPage[];
   scanRevision?: string;
-  recovery?: { revision: string; pageNumbers: number[]; expiresAt: string };
+  recovery?: {
+    revision: string;
+    pageNumbers: number[];
+    expiresAt: string;
+    manualDuplex?: { frontCount: number; pageIds: string[]; scanningBacks: boolean };
+  };
 }
 export type JobFilter = 'all' | 'active' | 'completed';
 export interface JobPage {

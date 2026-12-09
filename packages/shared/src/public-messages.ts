@@ -1,5 +1,9 @@
 // Public, safe messages. Codes are part of the API contract: keep them stable.
 export const publicMessages = {
+  manual_duplex_source: 'Choose a single-sided feeder source for manual two-sided scanning.',
+  manual_duplex_mismatch: 'Review and accept the unmatched pages before saving.',
+  manual_duplex_limit: 'Manual two-sided scanning needs room for at least one front and one back.',
+  manual_duplex_canceled: 'Back scan canceled. The front pages are available in the draft.',
   history_date_range: 'Choose an end date on or after the start date.',
   rename_scan_only: 'Only scans can be renamed.',
   rename_scan_busy: 'Wait for the scan operation to finish before renaming.',

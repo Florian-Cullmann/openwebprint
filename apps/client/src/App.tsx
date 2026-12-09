@@ -734,7 +734,10 @@ export function App() {
                                       )}
                                       <button
                                         className={s.iconButton}
-                                        disabled={!completed.has(job.status)}
+                                        disabled={
+                                          !completed.has(job.status) &&
+                                          job.status !== 'awaiting-review'
+                                        }
                                         aria-label={t('Delete scan: {value1}', {
                                           value1: displayJobTitle(job),
                                         })}
@@ -1205,19 +1208,22 @@ function JobList({
                       <ArrowDownToLine size={17} />
                     </a>
                   )}
-                  {remove && (completed.has(job.status) || job.status === 'unknown') && (
-                    <button
-                      className={s.iconButton}
-                      disabled={busy}
-                      aria-label={t('Delete {value1}: {value2}', {
-                        value1: t(scanList ? 'scan' : 'job'),
-                        value2: displayJobTitle(job),
-                      })}
-                      onClick={() => remove(job)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
+                  {remove &&
+                    (completed.has(job.status) ||
+                      job.status === 'awaiting-review' ||
+                      job.status === 'unknown') && (
+                      <button
+                        className={s.iconButton}
+                        disabled={busy}
+                        aria-label={t('Delete {value1}: {value2}', {
+                          value1: t(scanList ? 'scan' : 'job'),
+                          value2: displayJobTitle(job),
+                        })}
+                        onClick={() => remove(job)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                 </div>
               </td>
             </tr>

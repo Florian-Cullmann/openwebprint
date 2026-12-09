@@ -75,6 +75,7 @@ export function Modal({
 export const jobLabels: Record<JobStatus, string> = {
   queued: 'Queued',
   processing: 'Processing',
+  'awaiting-review': 'Awaiting review',
   completed: 'Completed',
   canceled: 'Canceled',
   failed: 'Failed',
