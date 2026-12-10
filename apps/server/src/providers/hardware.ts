@@ -516,7 +516,11 @@ export class HardwareProvider implements Provider {
               ]
             : ['--output-file', outputPath]),
           ...(options.source ? ['--source', options.source] : []),
-          ...(options.duplex ? ['--duplex=yes'] : []),
+          ...(options.duplex
+            ? ['--duplex=yes']
+            : options.singleSided && capabilities.duplex
+              ? ['--duplex=no']
+              : []),
           '--resolution',
           String(options.resolution),
           '--mode',

@@ -24,6 +24,8 @@ import {
   FALLBACK_SCAN_COLOR_MODES,
   scanSettingsError,
   supportsScanResolution,
+  singleSidedFeeder,
+  type DuplexPairing,
   type BlankPageSensitivity,
   type Device,
   type Job,
@@ -41,6 +43,7 @@ import { ScanBlankPreview } from './ScanBlankPreview';
 import { useBlankPageReview } from './useBlankPageReview';
 import { ScanMarginsControl } from './ScanMarginsControl';
 import { ColorModeControl, ResolutionControl } from './CapabilityControls';
+import { ManualDuplexReview, type DraftAction } from './ManualDuplexReview';
 import { ScanDownload } from './ScanDownload';
 import { DocumentExpiry } from './DocumentExpiry';
 import s from './App.module.css';
@@ -73,6 +76,7 @@ export function ScanDialog({
   const [color, setColor] = useState<ScanOptions['color']>('Color');
   const [sources, setSources] = useState<ScanSources>({ sources: [], duplex: false });
   const [source, setSource] = useState('');
+  const [manualDuplex, setManualDuplex] = useState(false);
   const [duplex, setDuplex] = useState(false);
   const [sourceError, setSourceError] = useState('');
   const [loadingSources, setLoadingSources] = useState(false);
@@ -135,6 +139,9 @@ export function ScanDialog({
   const selectedCount = blank.selected.length;
   const canRemoveSelected = selectedCount > 0 && selectedCount < pages.length;
   const feeder = sources.sources.find((s) => s.name === source)?.feeder;
+  const canScanManually = !!feeder && singleSidedFeeder(source);
+  const manual = canScanManually && manualDuplex;
+  const sheetLimit = Math.floor((MAX_SCAN_PAGES - pages.length) / 2);
   const settingsKey = JSON.stringify([deviceId, deviceAddress, source, refreshSettings]);
   const settingsLoading = !running && (loadingSources || loadedSettings !== settingsKey);
   const resolutions = sources.resolutions ?? FALLBACK_SCAN_RESOLUTIONS;
@@ -180,7 +187,7 @@ export function ScanDialog({
     const controller = new AbortController();
     setSourceError('');
     setLoadingSources(false);
-    if (running || !deviceAddress) return;
+    if (running || recovery || !deviceAddress) return;
     setLoadingSources(true);
     const query = new URLSearchParams();
     if (source) query.set('source', source);
@@ -239,7 +246,7 @@ export function ScanDialog({
       alive = false;
       controller.abort();
     };
-  }, [deviceId, deviceAddress, source, refreshSettings, running]);
+  }, [deviceId, deviceAddress, source, refreshSettings, running, recovery?.revision]);
   useEffect(() => {
     setPollError('');
     if (!running || !job) return;
@@ -253,7 +260,7 @@ export function ScanDialog({
         if (alive && !cancelRequest.current && version === pollVersion.current) {
           setPollError('');
           setJob(updated);
-          if (['completed', 'failed', 'canceled'].includes(updated.status)) {
+          if (['completed', 'failed', 'canceled', 'awaiting-review'].includes(updated.status)) {
             changedRef.current();
             return;
           }
@@ -270,6 +277,17 @@ export function ScanDialog({
       clearTimeout(timer);
     };
   }, [running, job?.id]);
+  function scanSubmissionError(e: unknown) {
+    const unknown =
+      !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && e.status !== 507);
+    setUncertain(unknown);
+    setError(
+      unknown
+        ? 'The scan submission could not be confirmed. Scanning may already have started. Close this dialog and check Jobs and the scanner before scanning again; another submission could scan or append pages twice.'
+        : (e as Error).message,
+    );
+    if (unknown || (e instanceof ApiError && e.status === 409)) changed();
+  }
   async function start(batch: boolean) {
     if (
       requestActive.current ||
@@ -288,27 +306,20 @@ export function ScanDialog({
         deviceId,
         deviceAddress,
         jobId: complete ? job!.id : undefined,
+        manualDuplex: manual || undefined,
         options: {
           resolution,
           color,
           source: source || undefined,
-          batch,
-          duplex: feeder && duplex,
+          batch: batch || manual,
+          duplex: !manual && feeder && duplex,
         },
       });
       setJob(next);
       started(next);
       changed();
     } catch (e) {
-      const unknown =
-        !(e instanceof ApiError) || e.status === 0 || (e.status >= 500 && e.status !== 507);
-      setUncertain(unknown);
-      setError(
-        unknown
-          ? 'The scan submission could not be confirmed. Scanning may already have started. Close this dialog and check Jobs and the scanner before scanning again; another submission could scan or append pages twice.'
-          : (e as Error).message,
-      );
-      if (unknown || (e instanceof ApiError && e.status === 409)) changed();
+      scanSubmissionError(e);
     } finally {
       setBusy(false);
       requestActive.current = false;
@@ -330,22 +341,28 @@ export function ScanDialog({
       setCanceling(false);
     }
   }
-  async function resolveRecovery(action: 'keep' | 'discard') {
+  async function resolveRecovery(action: DraftAction, pairing?: DuplexPairing) {
     if (!job || !recovery || requestActive.current) return;
     requestActive.current = true;
     pollVersion.current++;
     setBusy(true);
     setError('');
     try {
-      setJob(
-        await post<Job>(`/scans/${job.id}/recovery`, {
-          revision: recovery.revision,
-          action,
-        }),
-      );
+      const next =
+        action === 'backs'
+          ? await post<Job>(`/scans/${job.id}/backs`, { revision: recovery.revision })
+          : await post<Job>(`/scans/${job.id}/recovery`, {
+              revision: recovery.revision,
+              action,
+              pairing,
+            });
+      setJob(next);
+      if (action === 'backs') started(next);
+      if (action === 'keep' || action === 'discard') setManualDuplex(false);
       changed();
     } catch (e) {
-      setError((e as Error).message);
+      if (action === 'backs') scanSubmissionError(e);
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
       requestActive.current = false;
@@ -436,11 +453,13 @@ export function ScanDialog({
       title={
         uncertain
           ? t('Submission unconfirmed')
-          : recovery
-            ? t('Scan incomplete')
-            : complete && !running
-              ? t('Scan complete')
-              : t('Scan document')
+          : recovery?.manualDuplex
+            ? t('Manual two-sided scan')
+            : recovery
+              ? t('Scan incomplete')
+              : complete && !running
+                ? t('Scan complete')
+                : t('Scan document')
       }
       subtitle={
         demo ? t('Demo mode: the scan sample is simulated.') : t('Collect pages in one PDF.')
@@ -454,11 +473,15 @@ export function ScanDialog({
             <span>
               {canceling
                 ? t('Canceling scan…')
-                : recovery
-                  ? t('Saving recovered pages…')
-                  : complete
-                    ? t('Adding pages…')
-                    : t('Scanning your document…')}
+                : recovery?.manualDuplex
+                  ? recovery.manualDuplex.scanningBacks
+                    ? t('Scanning backs…')
+                    : t('Saving page pairs…')
+                  : recovery
+                    ? t('Saving recovered pages…')
+                    : complete
+                      ? t('Adding pages…')
+                      : t('Scanning your document…')}
             </span>
           </p>
         )
@@ -503,7 +526,20 @@ export function ScanDialog({
           }}
         />
       )}
-      {cropIndex < 0 && (
+      {recovery?.manualDuplex && job && (
+        <ManualDuplexReview
+          key={recovery.revision}
+          job={job}
+          busy={busy || uncertain}
+          running={running}
+          canceling={canceling}
+          error={error}
+          act={resolveRecovery}
+          cancel={cancel}
+          close={close}
+        />
+      )}
+      {cropIndex < 0 && !recovery?.manualDuplex && (
         <form
           hidden={previewIndex >= 0}
           onSubmit={(e) => {
@@ -916,6 +952,7 @@ export function ScanDialog({
                         setSource('');
                         setSources({ sources: [], duplex: false });
                         setDuplex(false);
+                        setManualDuplex(false);
                       }}
                     >
                       <option value="" disabled>
@@ -956,6 +993,7 @@ export function ScanDialog({
                       onChange={(e) => {
                         setSource(e.target.value);
                         setDuplex(false);
+                        setManualDuplex(false);
                       }}
                     >
                       <option value="">{t('Device default')}</option>
@@ -970,11 +1008,36 @@ export function ScanDialog({
                     <label className={s.scanDuplex}>
                       <input
                         type="checkbox"
-                        checked={duplex}
-                        onChange={(e) => setDuplex(e.target.checked)}
+                        checked={duplex && !manual}
+                        onChange={(e) => {
+                          setDuplex(e.target.checked);
+                          setManualDuplex(false);
+                        }}
                       />
                       {t('Scan both sides')}
                     </label>
+                  )}
+                  {canScanManually && (
+                    <label className={s.scanDuplex}>
+                      <input
+                        type="checkbox"
+                        checked={manual}
+                        disabled={!sheetLimit}
+                        onChange={(e) => {
+                          setManualDuplex(e.target.checked);
+                          setDuplex(false);
+                        }}
+                      />
+                      {t('Manual two-sided scan')}
+                    </label>
+                  )}
+                  {manual && (
+                    <p className={s.small}>
+                      {t(
+                        'The feeder scans one side per pass. Load up to {count} sheets with the fronts facing the scanning side.',
+                        { count: sheetLimit },
+                      )}
+                    </p>
                   )}
                 </fieldset>
                 {deviceId && (
@@ -1156,21 +1219,23 @@ export function ScanDialog({
                 )}
                 {!running && (
                   <>
-                    <button
-                      type="button"
-                      className={s.secondary}
-                      disabled={
-                        locked ||
-                        !storage ||
-                        settingsLoading ||
-                        invalidSettings ||
-                        !feeder ||
-                        pages.length >= MAX_SCAN_PAGES
-                      }
-                      onClick={() => void start(true)}
-                    >
-                      {t('Scan multiple pages')}
-                    </button>
+                    {!manual && (
+                      <button
+                        type="button"
+                        className={s.secondary}
+                        disabled={
+                          locked ||
+                          !storage ||
+                          settingsLoading ||
+                          invalidSettings ||
+                          !feeder ||
+                          pages.length >= MAX_SCAN_PAGES
+                        }
+                        onClick={() => void start(true)}
+                      >
+                        {t('Scan multiple pages')}
+                      </button>
+                    )}
                     <button
                       className={s.primary}
                       disabled={
@@ -1183,11 +1248,13 @@ export function ScanDialog({
                       }
                     >
                       {busy ? <Spinner /> : <ScanLine size={17} />}{' '}
-                      {complete
-                        ? t('Scan another page')
-                        : demo
-                          ? t('Start demo scan')
-                          : t('Start scan')}
+                      {manual
+                        ? t('Scan fronts')
+                        : complete
+                          ? t('Scan another page')
+                          : demo
+                            ? t('Start demo scan')
+                            : t('Start scan')}
                     </button>
                   </>
                 )}

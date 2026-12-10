@@ -24,7 +24,7 @@ const configEntry = 'config.json';
 const sidecars = ['-wal', '-shm', '-journal'];
 const interruption =
   'The server restarted during this operation. Check the device before trying again.';
-const terminal = new Set(['completed', 'canceled', 'failed']);
+const terminal = new Set(['completed', 'canceled', 'failed', 'awaiting-review']);
 const contains = (parent, path) => {
   const part = relative(parent, path);
   return part !== '..' && !part.startsWith('../') && !isAbsolute(part);
@@ -142,7 +142,13 @@ async function rewriteDatabase(path, visit, jobRoot) {
       delete job.externalId;
       delete job.scanWorkPath;
       if (!terminal.has(job.status)) {
-        job.status = job.kind === 'print' ? 'unknown' : job.hasFile ? 'completed' : 'failed';
+        job.status = job.scanRecovery?.manualDuplex
+          ? 'awaiting-review'
+          : job.kind === 'print'
+            ? 'unknown'
+            : job.hasFile
+              ? 'completed'
+              : 'failed';
         job.error = interruption;
       }
       update.run(JSON.stringify(job), row.id);

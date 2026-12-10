@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   DEFAULT_PRINT_SCALING,
   DEFAULT_RETENTION,
@@ -36,7 +36,8 @@ export interface StoredJob extends Job {
     baseRevision?: string;
     directory: string;
     pages: (StoredScanPage & { number: number })[];
-    error: string;
+    error?: string;
+    manualDuplex?: { frontCount: number; deviceAddress: string; frontError?: string };
   };
   externalId?: string;
   filePath?: string;
@@ -254,6 +255,13 @@ export function publicJob(
     job.recovery = {
       revision: _scanRecovery.revision,
       pageNumbers: _scanRecovery.pages.map((page) => page.number),
+      ...(_scanRecovery.manualDuplex && {
+        manualDuplex: {
+          frontCount: _scanRecovery.manualDuplex.frontCount,
+          scanningBacks: !!_scanWorkPath && dirname(_scanWorkPath) === _scanRecovery.directory,
+          pageIds: _scanRecovery.pages.map((page) => page.id),
+        },
+      }),
       expiresAt: new Date(expiry(job, policy)).toISOString(),
     };
   if (job.kind === 'print' && 'copies' in job.options && job.options.scaling === undefined)

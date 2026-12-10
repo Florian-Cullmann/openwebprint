@@ -17,6 +17,7 @@ import type {
   Device,
   DeviceInput,
   DeviceUpdate,
+  DuplexPairing,
   JobPage,
   Mode,
   PrintOptions,
@@ -31,6 +32,8 @@ import {
   SCAN_MARGINS_ERROR,
   SCAN_MARGINS_UNSUPPORTED,
   hasScanMargins,
+  singleSidedFeeder,
+  pairDuplexPages,
   renameScanSchema,
   scanAreaWithin,
   supportsScanMargins,
@@ -68,7 +71,8 @@ import {
 import { expired, retentionPolicy } from './retention.js';
 import { ScanExports } from './scan-export.js';
 
-const terminal = new Set(['completed', 'canceled', 'failed']);
+type Recovery = NonNullable<StoredJob['scanRecovery']>;
+const terminal = new Set(['completed', 'canceled', 'failed', 'awaiting-review']);
 const DEVICE_STATUS_TTL = 5000;
 const BLANK_PAGE_BATCH_SIZE = 4;
 // CUPS queue names and IPP hosts are case-insensitive. SANE IDs and IPP paths are opaque.
@@ -138,7 +142,13 @@ export class Service {
     await mkdir(this.filesDir, { recursive: true, mode: 0o700 });
     for (const job of this.store.jobs(this.mode)) {
       if (!terminal.has(job.status) && (job.kind === 'scan' || !job.externalId)) {
-        job.status = job.kind === 'scan' ? (job.hasFile ? 'completed' : 'failed') : 'unknown';
+        job.status = job.scanRecovery?.manualDuplex
+          ? 'awaiting-review'
+          : job.kind === 'scan'
+            ? job.hasFile
+              ? 'completed'
+              : 'failed'
+            : 'unknown';
         job.error =
           'The server restarted during this operation. Check the device before trying again.';
         if (job.scanWorkPath) await rm(job.scanWorkPath, { recursive: true, force: true });
@@ -752,13 +762,22 @@ export class Service {
       if (directory) await rm(directory, { recursive: true, force: true });
     }
   }
-  scan(deviceId: string, options: ScanOptions, jobId?: string, expectedAddress?: string) {
-    this.assertNotConfiguring(deviceId);
+  scanBacks(id: string, revision: string) {
+    const job = this.job(id);
+    const recovery = this.pendingRecovery(job, revision);
+    const draft = recovery.manualDuplex;
+    if (!draft || recovery.pages.length !== draft.frontCount)
+      throw new AppError(409, 'This recovery changed. Reopen the scan before trying again.');
+    return this.acquire(job, job.options as ScanOptions, draft.deviceAddress, 'backs');
+  }
+  scan(
+    deviceId: string,
+    options: ScanOptions,
+    jobId?: string,
+    expectedAddress?: string,
+    manualDuplex = false,
+  ) {
     const device = this.device(deviceId);
-    if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
-    this.assertDeviceAddress(device, expectedAddress);
-    if (this.activeScanners.has(deviceId))
-      throw new AppError(409, 'This scanner is already in use.');
     const job = jobId
       ? this.job(jobId)
       : this.createJob(device, 'scan', 'Scan · ' + new Date().toLocaleDateString('en-GB'), options);
@@ -769,15 +788,55 @@ export class Service {
       if (job.deviceId !== deviceId)
         throw new AppError(400, 'Use the original scanner to add pages.');
     }
-    if (storedScanPages(job).length >= MAX_SCAN_PAGES)
-      throw new AppError(400, `A scan can contain at most ${MAX_SCAN_PAGES} pages.`);
-    this.prepareScan(job);
+    if (manualDuplex && (!options.batch || options.duplex || !singleSidedFeeder(options.source)))
+      throw new AppError(400, 'Choose a single-sided feeder source for manual two-sided scanning.');
+    return this.acquire(job, options, expectedAddress, manualDuplex ? 'fronts' : undefined);
+  }
+  private acquire(
+    job: StoredJob,
+    options: ScanOptions,
+    expectedAddress?: string,
+    pass?: 'fronts' | 'backs',
+  ) {
+    const deviceId = job.deviceId;
+    this.assertNotConfiguring(deviceId);
+    const device = this.device(deviceId);
+    if (device.kind !== 'scanner') throw new AppError(400, 'The selected device is not a scanner.');
+    this.assertDeviceAddress(device, expectedAddress);
+    if (this.activeScanners.has(deviceId))
+      throw new AppError(409, 'This scanner is already in use.');
+    const remaining = MAX_SCAN_PAGES - storedScanPages(job).length;
+    const pageLimit =
+      pass === 'fronts'
+        ? Math.floor(remaining / 2)
+        : remaining - (job.scanRecovery?.pages.length ?? 0);
+    if (pageLimit < 1)
+      throw new AppError(
+        400,
+        pass === 'fronts'
+          ? 'Manual two-sided scanning needs room for at least one front and one back.'
+          : `A scan can contain at most ${MAX_SCAN_PAGES} pages.`,
+      );
+    if (pass && job.hasFile) job.scanRevision ??= job.updatedAt;
     job.options = options;
+    if (pass === 'backs') job.scanRecovery!.revision = randomUUID();
+    this.prepareScan(job, pass === 'backs' ? job.scanRecovery!.directory : undefined);
     this.activeScanners.add(deviceId);
     const controller = new AbortController();
     const margins = this.scanMargins(device, options.source);
-    const acquisition = margins ? { ...options, margins } : options;
-    const task = this.performScan(job, device, acquisition, controller.signal).finally(() => {
+    const acquisition = {
+      ...options,
+      ...(margins && { margins }),
+      ...(pass && { singleSided: true }),
+    };
+    const task = this.performScan(
+      job,
+      device,
+      acquisition,
+      pageLimit,
+      controller.signal,
+      pass,
+    ).finally(() => {
       this.activeScans.delete(job.id);
       this.activeScanners.delete(deviceId);
       this.activeJobs.delete(job.id);
@@ -787,12 +846,12 @@ export class Service {
     this.tasks.add(task);
     return this.publicJob(job);
   }
-  private prepareScan(job: StoredJob) {
+  private prepareScan(job: StoredJob, workParent?: string) {
     job.scanDirectory ??= join(
       dirname(job.filePath ?? join(this.scanDirectory, `${job.id}.pdf`)),
       `${job.id}.pages`,
     );
-    job.scanWorkPath = join(job.scanDirectory, randomUUID());
+    job.scanWorkPath = join(workParent ?? job.scanDirectory, randomUUID());
     job.status = 'processing';
     job.error = undefined;
     this.store.putJob(job);
@@ -818,6 +877,8 @@ export class Service {
     // Publication is synchronous from this check through putJob. Cancellation
     // either discards the whole new operation or observes the committed result.
     signal?.throwIfAborted();
+    if (job.scanRecovery?.manualDuplex && expired(job, retentionPolicy(this.store)))
+      throw new AppError(410, 'These recoverable pages have expired. Start a new scan.');
     const previousFiles = new Set([
       job.filePath,
       job.previewPath,
@@ -855,11 +916,6 @@ export class Service {
     }
   }
   private async failScan(job: StoredJob, error: unknown, signal?: AbortSignal) {
-    // A cancel arriving while failed output is being decoded still discards it.
-    if (signal?.aborted && job.scanRecovery) {
-      job.scanWorkPath = job.scanRecovery.directory;
-      job.scanRecovery = undefined;
-    }
     const insufficientStorage = storageError(error);
     if (job.scanWorkPath) {
       try {
@@ -870,9 +926,17 @@ export class Service {
         // Keep the private path referenced so deletion/expiry can retry cleanup.
       }
     }
-    job.status = job.hasFile ? 'completed' : signal?.aborted ? 'canceled' : 'failed';
+    job.status = job.scanRecovery?.manualDuplex
+      ? 'awaiting-review'
+      : job.hasFile
+        ? 'completed'
+        : signal?.aborted
+          ? 'canceled'
+          : 'failed';
     job.error = signal?.aborted
-      ? 'Scan canceled. New pages from this operation were discarded. Previously saved pages were kept.'
+      ? job.scanRecovery?.manualDuplex
+        ? 'Back scan canceled. The front pages are available in the draft.'
+        : 'Scan canceled. New pages from this operation were discarded. Previously saved pages were kept.'
       : (insufficientStorage?.message ?? (error instanceof Error ? error.message : 'Scan failed.'));
     if (!job.hasFile && !job.scanRecovery) {
       try {
@@ -899,101 +963,193 @@ export class Service {
     job: StoredJob,
     device: Device,
     options: AcquisitionOptions,
+    pageLimit: number,
     signal: AbortSignal,
+    pass?: 'fronts' | 'backs',
   ) {
+    const directory = job.scanWorkPath!;
     try {
-      const directory = job.scanWorkPath!;
       await mkdir(directory, { recursive: true, mode: 0o700 });
       signal.throwIfAborted();
       await this.provider.scan(
         device,
         join(directory, options.batch ? 'page-%d.png' : 'page-1.png'),
         options,
-        MAX_SCAN_PAGES - storedScanPages(job).length,
+        pageLimit,
         signal,
       );
       signal.throwIfAborted();
-      const files = (await readdir(directory))
-        .filter((name) => /^page-[1-9]\d*\.png$/.test(name))
-        .sort((a, b) => Number(a.slice(5, -4)) - Number(b.slice(5, -4)));
-      const pages = [...storedScanPages(job)];
-      if (!files.length)
-        throw new AppError(422, 'No pages were scanned. Load paper and try again.');
-      if (pages.length + files.length > MAX_SCAN_PAGES)
-        throw new AppError(
-          400,
-          `A scan can contain at most ${MAX_SCAN_PAGES} pages. Existing pages were kept.`,
-        );
-      for (const name of files) {
-        const path = join(directory, name);
-        await validateScanImage(path);
-        await chmod(path, 0o600);
-        pages.push({ id: randomUUID(), rotation: 0, path, resolution: options.resolution });
-      }
-      await this.publishScan(job, pages, signal);
+      const pages = await this.batchPages(directory, options.resolution, pageLimit, false);
+      signal.throwIfAborted();
+      if (pass) this.stageDuplex(job, pages, device.address, pass);
+      else await this.publishScan(job, [...storedScanPages(job), ...pages], signal);
     } catch (error) {
       const failure = storageError(error) ?? error;
-      if (!signal.aborted) await this.collectRecovery(job, options, failure);
+      const pages = signal.aborted
+        ? []
+        : await this.batchPages(directory, options.resolution, pageLimit, true);
+      if (pages.length && !signal.aborted) {
+        const message = failure instanceof Error ? failure.message : 'Scan failed.';
+        if (pass) {
+          this.stageDuplex(job, pages, device.address, pass, message);
+          return;
+        }
+        job.scanRecovery = {
+          revision: randomUUID(),
+          baseRevision: job.scanRevision,
+          directory,
+          pages,
+          error: message,
+        };
+        job.scanWorkPath = undefined;
+      }
       await this.failScan(job, failure, signal);
     }
   }
-  private async collectRecovery(job: StoredJob, options: ScanOptions, error: unknown) {
-    const directory = job.scanWorkPath!;
-    const pages: NonNullable<StoredJob['scanRecovery']>['pages'] = [];
-    const names = await readdir(directory).catch(() => [] as string[]);
+  // Both ordinary feeder recovery and duplex passes retain only validated originals.
+  private async batchPages(directory: string, resolution: number, limit: number, recover: boolean) {
+    const pages: Recovery['pages'] = [];
+    const names = await readdir(directory).catch((error) => {
+      if (!recover) throw error;
+      return [] as string[];
+    });
     const candidates = names
       .filter((name) => /^page-[1-9]\d*\.png$/.test(name))
       .sort((a, b) => Number(a.slice(5, -4)) - Number(b.slice(5, -4)));
+    if (!recover && !candidates.length)
+      throw new AppError(422, 'No pages were scanned. Load paper and try again.');
+    if (!recover && candidates.length > limit)
+      throw new AppError(
+        400,
+        `A scan can contain at most ${MAX_SCAN_PAGES} pages. Existing pages were kept.`,
+      );
     for (const name of candidates) {
       const number = Number(name.slice(5, -4));
-      if (
-        !Number.isSafeInteger(number) ||
-        pages.length + storedScanPages(job).length >= MAX_SCAN_PAGES
-      )
-        continue;
+      if (!Number.isSafeInteger(number) || pages.length >= limit) continue;
       const path = join(directory, name);
       try {
         await validateScanImage(path);
         await chmod(path, 0o600);
-        pages.push({ id: randomUUID(), rotation: 0, path, resolution: options.resolution, number });
-      } catch {
-        // Missing, incomplete, oversized or undecodable output is never offered.
+        pages.push({ id: randomUUID(), rotation: 0, path, resolution, number });
+      } catch (error) {
+        if (!recover) throw error;
       }
     }
-    if (!pages.length) return;
-    const retained = new Set(pages.map((page) => page.path));
-    // Failure to remove unrelated output must not strand the scan in processing.
-    // Only validated originals are referenced/published; lifecycle cleanup retries
-    // removal of the whole private directory on discard, deletion or expiry.
-    await Promise.allSettled(
-      names
-        .filter((name) => !retained.has(join(directory, name)))
-        .map((name) => rm(join(directory, name), { recursive: true, force: true })),
-    );
-    job.scanRecovery = {
+    if (recover && pages.length) {
+      const retained = new Set(pages.map((page) => page.path));
+      await Promise.allSettled(
+        names
+          .filter((name) => !retained.has(join(directory, name)))
+          .map((name) => rm(join(directory, name), { recursive: true, force: true })),
+      );
+    }
+    return pages;
+  }
+  private stageDuplex(
+    job: StoredJob,
+    pages: Recovery['pages'],
+    deviceAddress: string,
+    pass: 'fronts' | 'backs',
+    error?: string,
+  ) {
+    const fronts = pass === 'backs' ? job.scanRecovery : undefined;
+    const recovery: Recovery = {
       revision: randomUUID(),
       baseRevision: job.scanRevision,
-      directory,
-      pages,
-      error: error instanceof Error ? error.message : 'Scan failed.',
+      directory: fronts?.directory ?? job.scanWorkPath!,
+      pages: [...(fronts?.pages ?? []), ...pages],
+      manualDuplex: fronts?.manualDuplex ?? {
+        frontCount: pages.length,
+        deviceAddress,
+        frontError: error,
+      },
+      error: error ?? fronts?.error,
     };
-    job.scanWorkPath = undefined;
+    const staged: StoredJob = {
+      ...job,
+      scanRecovery: recovery,
+      scanWorkPath: undefined,
+      status: 'awaiting-review',
+      updatedAt: new Date().toISOString(),
+      error: recovery.error,
+    };
+    this.finishJob(staged);
+    Object.assign(job, staged);
   }
-  resolveRecovery(id: string, revision: string, action: 'keep' | 'discard') {
-    const job = this.job(id);
+  private pendingRecovery(job: StoredJob, revision: string) {
     const recovery = job.scanRecovery;
-    if (this.activeJobs.has(id) || this.deferredStorageUpdates.has(id) || !terminal.has(job.status))
+    if (
+      this.activeJobs.has(job.id) ||
+      this.deferredStorageUpdates.has(job.id) ||
+      !terminal.has(job.status)
+    )
       throw new AppError(409, 'Wait for the current scan operation to finish.');
     if (!recovery || recovery.revision !== revision || recovery.baseRevision !== job.scanRevision)
       throw new AppError(409, 'This recovery changed. Reopen the scan before trying again.');
     if (expired(job, retentionPolicy(this.store)))
       throw new AppError(410, 'These recoverable pages have expired. Start a new scan.');
+    return recovery;
+  }
+  duplexPreview(id: string, revision: string, pageId: string) {
+    const job = this.job(id);
+    const recovery = job.scanRecovery;
+    if (
+      !recovery?.manualDuplex ||
+      expired(job, retentionPolicy(this.store)) ||
+      recovery.revision !== revision
+    )
+      throw new AppError(404, 'Page unavailable.');
+    const page = recovery.pages.find((page) => page.id === pageId);
+    if (!page) throw new AppError(404, 'Page unavailable.');
+    return page;
+  }
+  resolveRecovery(
+    id: string,
+    revision: string,
+    action: 'keep' | 'discard' | 'discard-backs',
+    pairing?: DuplexPairing,
+  ) {
+    const job = this.job(id);
+    const recovery = this.pendingRecovery(job, revision);
+    const draft = recovery.manualDuplex;
+    let pages: StoredScanPage[] = recovery.pages;
+    if (action === 'keep' && draft) {
+      const fronts = pages.slice(0, draft.frontCount);
+      const backs = pages.slice(draft.frontCount);
+      if (!pairing || (fronts.length !== backs.length && !pairing.acceptUnmatched))
+        throw new AppError(409, 'Review and accept the unmatched pages before saving.');
+      pages = pairDuplexPages(fronts, backs, pairing.reverse).flatMap(({ front, back }) => [
+        ...(front ? [front] : []),
+        ...(back ? [{ ...back, rotation: pairing.rotation }] : []),
+      ]);
+    }
     this.activeJobs.add(id);
     const task = (async () => {
-      if (action === 'discard') {
+      if (action === 'discard-backs') {
+        if (!draft || recovery.pages.length <= draft.frontCount)
+          throw new AppError(409, 'This recovery changed. Reopen the scan before trying again.');
+        const backDirectory = dirname(recovery.pages[draft.frontCount].path);
+        // Only a second-pass work directory can be removed as a unit.
+        if (dirname(backDirectory) !== recovery.directory)
+          throw new AppError(409, 'This recovery changed. Reopen the scan before trying again.');
+        job.scanRecovery = {
+          ...recovery,
+          revision: randomUUID(),
+          pages: recovery.pages.slice(0, draft.frontCount),
+          error: draft.frontError,
+        };
+        job.error = draft.frontError;
+        job.updatedAt = new Date().toISOString();
+        this.store.putJob(job);
+        await rm(backDirectory, { recursive: true, force: true });
+      } else if (action === 'discard') {
         await rm(recovery.directory, { recursive: true, force: true });
         job.scanRecovery = undefined;
         job.updatedAt = new Date().toISOString();
+        if (draft) {
+          job.status = job.hasFile ? 'completed' : 'canceled';
+          job.error = undefined;
+        }
         if (!job.hasFile) await this.removeFiles(job);
         this.store.putJob(job);
       } else {
@@ -1006,8 +1162,10 @@ export class Service {
           // Revalidate retained images before publication, including after restart.
           for (const page of recovery.pages) await validateScanImage(page.path);
           await mkdir(work, { recursive: true, mode: 0o700 });
-          job.error = `Acquisition incomplete. Kept ${recovery.pages.length} recovered pages. ${recovery.error}`;
-          await this.publishScan(job, [...storedScanPages(job), ...recovery.pages]);
+          job.error = recovery.error
+            ? `Acquisition incomplete. Kept ${recovery.pages.length} recovered pages. ${recovery.error}`
+            : undefined;
+          await this.publishScan(job, [...storedScanPages(job), ...pages]);
         } catch (error) {
           // Cleanup diagnostics after a durable publication cannot roll it back.
           if (!job.scanRecovery) return this.publicJob(job);
@@ -1139,6 +1297,7 @@ export class Service {
     }
   }
   private clearFileReferences(job: StoredJob) {
+    if (job.status === 'awaiting-review') job.status = 'canceled';
     job.filePath = undefined;
     job.previewPath = undefined;
     job.scanPages = undefined;

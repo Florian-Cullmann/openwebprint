@@ -17,6 +17,7 @@ import {
   printOptionsSchema,
   printScalingSchema,
   scanOptionsSchema,
+  duplexPairingSchema,
   scanChoiceSchema,
   scanMarginsSchema,
   scanPagesSchema,
@@ -414,6 +415,7 @@ export async function createApp(
         deviceId: z.uuid(),
         deviceAddress,
         options: scanOptionsSchema,
+        manualDuplex: z.boolean().optional(),
         jobId: z.uuid().optional(),
       })
       .parse(req.body);
@@ -421,7 +423,13 @@ export async function createApp(
       .code(202)
       .send(
         await workspace.run((service) =>
-          service.scan(input.deviceId, input.options, input.jobId, input.deviceAddress),
+          service.scan(
+            input.deviceId,
+            input.options,
+            input.jobId,
+            input.deviceAddress,
+            input.manualDuplex,
+          ),
         ),
       );
   });
@@ -487,15 +495,38 @@ export async function createApp(
       service.editScan(idParam.parse(req.params).id, input.revision, input.pages),
     );
   });
+  app.post('/api/scans/:id/backs', async (req, reply) => {
+    const { revision } = z.object({ revision: z.uuid() }).parse(req.body);
+    return reply
+      .code(202)
+      .send(
+        await workspace.run((service) => service.scanBacks(idParam.parse(req.params).id, revision)),
+      );
+  });
+  app.get('/api/scans/:id/draft/:pageId', async (req, reply) => {
+    const { id, pageId } = idParam.extend({ pageId: z.uuid() }).parse(req.params);
+    const { revision } = z.object({ revision: z.uuid() }).parse(req.query);
+    const service = workspace.service;
+    const page = service.duplexPreview(id, revision, pageId);
+    const { image } = await renderScanPage(page, true, true);
+    service.duplexPreview(id, revision, pageId);
+    return reply.header('Cache-Control', 'no-store').type('image/png').send(image);
+  });
   app.post('/api/scans/:id/recovery', async (req) => {
     const input = z
       .object({
         revision: z.string().min(1).max(80),
-        action: z.enum(['keep', 'discard']),
+        action: z.enum(['keep', 'discard', 'discard-backs']),
+        pairing: duplexPairingSchema.optional(),
       })
       .parse(req.body);
     return workspace.run((service) =>
-      service.resolveRecovery(idParam.parse(req.params).id, input.revision, input.action),
+      service.resolveRecovery(
+        idParam.parse(req.params).id,
+        input.revision,
+        input.action,
+        input.pairing,
+      ),
     );
   });
   app.get('/api/scans/:id/pages/:pageId/export', async (req, reply) => {
