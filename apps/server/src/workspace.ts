@@ -14,7 +14,7 @@ import type { Config } from './config.js';
 import { Store } from './store.js';
 import { Service } from './service.js';
 import { DemoProvider } from './providers/demo.js';
-import { HardwareProvider } from './providers/hardware.js';
+import { createHardwareProvider } from './providers/platform.js';
 import type { Provider } from './providers/types.js';
 import { AppError } from './errors.js';
 
@@ -32,8 +32,7 @@ export class Workspace {
     this.hardware = new Service(
       store,
       'hardware',
-      providers.hardware ??
-        new HardwareProvider(config.cupsServer, undefined, undefined, config.hostDiscoveryFile),
+      providers.hardware ?? createHardwareProvider(config),
       this.scanRoot,
     );
   }

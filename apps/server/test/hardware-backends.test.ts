@@ -1,8 +1,11 @@
-// Routing tests with fake backends; no hardware is involved.
+// Routing and platform-selection tests with fake backends; no hardware is involved.
 import { describe, expect, it, vi } from 'vitest';
-import type { Device, DeviceInput } from '@openwebprint/shared';
+import { publicErrorBody, type Device, type DeviceInput } from '@openwebprint/shared';
+import { HardwareProvider } from '../src/providers/hardware.js';
 import { HardwareOrchestrator } from '../src/providers/orchestrator.js';
+import { createHardwareProvider } from '../src/providers/platform.js';
 import type { PrinterBackend, ScannerBackend } from '../src/providers/types.js';
+import type { StoredJob } from '../src/store.js';
 
 const saved = (kind: Device['kind'], provider: Device['provider']): Device => ({
   id: 'id',
@@ -36,6 +39,7 @@ function fakeScanner(id: 'sane' | 'cups', prefix: string, address: string) {
     scan: vi.fn(async () => {}),
   } satisfies ScannerBackend;
 }
+const config = { cupsServer: 'localhost:631', hostDiscoveryFile: undefined };
 
 describe('hardware backend registry', () => {
   it('routes new addresses by acceptance and saved devices by persisted id', async () => {
@@ -80,5 +84,28 @@ describe('hardware backend registry', () => {
     ).rejects.toThrow('not available on this system');
     expect(other.scan).not.toHaveBeenCalled();
     expect(printer.print).not.toHaveBeenCalled();
+  });
+});
+
+describe('platform selection', () => {
+  it.each(['linux', 'darwin', 'freebsd'] as const)('keeps CUPS and SANE on %s', (platform) => {
+    expect(createHardwareProvider(config, platform)).toBeInstanceOf(HardwareProvider);
+  });
+
+  it('reports Windows as unsupported without simulating or probing anything', async () => {
+    const provider = createHardwareProvider(config, 'win32');
+    const found = await provider.discover();
+    expect(found.devices).toEqual([]);
+    expect(publicErrorBody(found.warnings[0]).code).toBe('hardware_unsupported_system');
+    await expect(provider.add(input('printer', 'cups://Office'), 'id')).rejects.toMatchObject({
+      statusCode: 501,
+    });
+    const moved = await provider.inspect(saved('printer', 'cups'));
+    expect(moved.status).toBe('unknown');
+    expect(moved.capabilities).toBeUndefined();
+    expect(publicErrorBody(moved.detail!).code).toBe('hardware_backend_unavailable');
+    await expect(provider.cancel({} as StoredJob, saved('printer', 'cups'))).rejects.toMatchObject({
+      statusCode: 501,
+    });
   });
 });
