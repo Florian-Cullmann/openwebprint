@@ -703,5 +703,7 @@
   "Use updated printer": "Neue Druckeradresse übernehmen",
   "Demo addresses can only be used in demo mode.": "Demo-Adressen können nur im Demo-Modus verwendet werden.",
   "This destination is already configured or being added.": "Diese Adresse ist bereits eingerichtet oder wird gerade hinzugefügt.",
-  "The device is in use. Try again when the operation finishes.": "Das Gerät wird gerade verwendet. Versuche es anschließend erneut."
+  "The device is in use. Try again when the operation finishes.": "Das Gerät wird gerade verwendet. Versuche es anschließend erneut.",
+  "Printing and scanning with hardware are not yet supported on this operating system.": "Drucken und Scannen mit Hardware werden auf diesem Betriebssystem noch nicht unterstützt.",
+  "This device needs a hardware backend that is not available on this system.": "Dieses Gerät benötigt ein Hardware-Backend, das auf diesem System nicht verfügbar ist."
 }

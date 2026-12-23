@@ -296,7 +296,12 @@ describe('CUPS/SANE contracts (stubbed transport, no physical device claims)', (
     ).rejects.toThrow('unavailable');
   });
   it('reads wrapped source lists without inventing duplex support (stubbed command)', async () => {
-    const scanner = { ...device, kind: 'scanner' as const, target: 'airscan:e0:Brother' };
+    const scanner = {
+      ...device,
+      kind: 'scanner' as const,
+      provider: 'sane' as const,
+      target: 'airscan:e0:Brother',
+    };
     const run = vi
       .fn()
       .mockResolvedValue(

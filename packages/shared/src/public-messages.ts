@@ -205,6 +205,10 @@ export const publicMessages = {
   scan_color_unsupported:
     'The scanner does not support the selected color mode for this paper source.',
   device_add_failed: 'Unable to add device.',
+  hardware_unsupported_system:
+    'Printing and scanning with hardware are not yet supported on this operating system.',
+  hardware_backend_unavailable:
+    'This device needs a hardware backend that is not available on this system.',
   recovered_page: 'Acquisition incomplete. Kept {value1} recovered page.',
   recovered_pages: 'Acquisition incomplete. Kept {value1} recovered pages.',
 } as const;

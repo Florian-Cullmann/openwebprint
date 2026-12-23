@@ -690,5 +690,7 @@
   "Page for image download": "Página para baixar como imagem",
   "Page {number}": "Página {number}",
   "Download PNG": "Baixar PNG",
-  "Download JPEG": "Baixar JPEG"
+  "Download JPEG": "Baixar JPEG",
+  "Printing and scanning with hardware are not yet supported on this operating system.": "A impressão e a digitalização com hardware ainda não são compatíveis com este sistema operacional.",
+  "This device needs a hardware backend that is not available on this system.": "Este dispositivo precisa de um backend de hardware que não está disponível neste sistema."
 }
