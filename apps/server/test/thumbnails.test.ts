@@ -99,9 +99,13 @@ it('bounds and coalesces on-demand thumbnails, retains originals and full-resolu
   const gallery = await f!.app.inject({ url: `/api/jobs/${job.id}/preview`, headers: f!.headers });
   expect(gallery.rawPayload).toEqual(images[0]);
   expect(render).toHaveBeenCalledTimes(2);
-  for (const name of await readdir(cacheDirectory(job)))
-    expect((await stat(join(cacheDirectory(job), name))).mode & 0o777).toBe(0o600);
-  expect((await stat(cacheDirectory(job))).mode & 0o777).toBe(0o700);
+  // Windows has no POSIX modes. Privacy there depends on the folder's ACLs,
+  // which no test verifies yet.
+  if (process.platform !== 'win32') {
+    for (const name of await readdir(cacheDirectory(job)))
+      expect((await stat(join(cacheDirectory(job), name))).mode & 0o777).toBe(0o600);
+    expect((await stat(cacheDirectory(job))).mode & 0o777).toBe(0o700);
+  }
   const original = await f!.app.inject({
     url: `/api/scans/${job.id}/pages/${job.pages![0].id}`,
     headers: f!.headers,
