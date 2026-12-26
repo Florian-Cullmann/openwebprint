@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtemp, rm, readdir, access, writeFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../src/app.js';
 import { readConfig } from '../src/config.js';
@@ -23,6 +23,14 @@ async function fresh(options: Parameters<typeof createApp>[1] = {}) {
   });
   return instance;
 }
+// Compare path segments, because Windows separates them with backslashes.
+const expectScanFile = async (filePath: string | undefined, root: string, id: string) =>
+  expect(relative(await realpath(root), filePath!).split(sep)).toEqual([
+    `${id}.pages`,
+    expect.any(String),
+    'document.pdf',
+  ]);
+
 describe('optional demo and hardware onboarding', () => {
   it('starts with an explicit choice, without devices, users or accepted jobs', async () => {
     const { app, store } = await fresh();
@@ -240,11 +248,7 @@ describe('optional demo and hardware onboarding', () => {
     });
     expect(scan.statusCode).toBe(202);
     await workspace.hardware.close();
-    expect(workspace.hardware.job(scan.json().id).filePath).toMatch(
-      new RegExp(
-        '^' + (await realpath(root)) + '/' + scan.json().id + '\\.pages/[^/]+/document\\.pdf$',
-      ),
-    );
+    await expectScanFile(workspace.hardware.job(scan.json().id).filePath, root, scan.json().id);
     expect(await readdir(root)).toHaveLength(1);
     const scannerId = store.devices('hardware')[0].id;
     const secondRoot = join(directory, 'future-scans');
@@ -264,11 +268,7 @@ describe('optional demo and hardware onboarding', () => {
     expect((await instance.app.inject(`/api/jobs/${scan.json().id}/pdf`)).statusCode).toBe(200);
     const next = instance.workspace.hardware.scan(scannerId, { resolution: 150, color: 'Color' });
     await instance.workspace.hardware.close();
-    expect(instance.workspace.hardware.job(next.id).filePath).toMatch(
-      new RegExp(
-        '^' + (await realpath(secondRoot)) + '/' + next.id + '\\.pages/[^/]+/document\\.pdf$',
-      ),
-    );
+    await expectScanFile(instance.workspace.hardware.job(next.id).filePath, secondRoot, next.id);
     expect(await readdir(root)).toHaveLength(1);
     expect(await readdir(secondRoot)).toHaveLength(1);
   });

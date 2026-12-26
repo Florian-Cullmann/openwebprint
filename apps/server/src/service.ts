@@ -77,7 +77,7 @@ const DEVICE_STATUS_TTL = 5000;
 const BLANK_PAGE_BATCH_SIZE = 4;
 // CUPS queue names and IPP hosts are case-insensitive. SANE IDs and IPP paths are opaque.
 function destinationKey({ kind, address }: DeviceInput) {
-  if (kind === 'printer' && address.startsWith('cups://')) return address.toLowerCase();
+  if (kind === 'printer' && /^(cups|winspool):\/\//.test(address)) return address.toLowerCase();
   if (kind === 'printer' && /^ipps?:\/\//i.test(address) && URL.canParse(address)) {
     const url = new URL(address);
     return `${url.protocol}//${url.hostname.toLowerCase()}:${url.port || '631'}${url.pathname || '/'}`;
@@ -604,16 +604,16 @@ export class Service {
       );
     const caps = device.capabilities;
     if (!caps)
-      throw new AppError(409, 'Unable to retrieve print options. Check the CUPS connection.');
+      throw new AppError(409, 'Unable to retrieve print options. Check the printer connection.');
     if (!caps.sides)
       throw new AppError(
         409,
-        'Unable to retrieve supported print sides. Check the CUPS connection.',
+        'Unable to retrieve supported print sides. Check the printer connection.',
       );
     if (!caps.colorModes)
       throw new AppError(
         409,
-        'Unable to retrieve supported print color modes. Check the CUPS connection.',
+        'Unable to retrieve supported print color modes. Check the printer connection.',
       );
     if (
       !caps.colorModes.includes(options.color) ||
@@ -1359,7 +1359,7 @@ export class Service {
     if (terminal.has(job.status) || !job.externalId)
       throw new AppError(
         409,
-        'This job cannot be canceled. Check unconfirmed submissions directly in CUPS.',
+        'This job cannot be canceled. Check unconfirmed submissions directly in the print queue.',
       );
     await this.provider.cancel(job, this.device(job.deviceId));
     const current = this.job(id);

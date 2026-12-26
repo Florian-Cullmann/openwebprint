@@ -161,7 +161,7 @@ test('offers only advertised binding edges, reconciles printer changes, and subm
   await expect(sides.locator('option')).toHaveText(['Sides unavailable']);
   await expect(submit).toBeDisabled();
   await expect(
-    page.getByText('Print sides are unavailable. Check the CUPS connection.'),
+    page.getByText('Print sides are unavailable. Check the printer connection.'),
   ).toBeVisible();
   await printer.selectOption({ label: 'Unsupported sides fixture' });
   await expect(sides.locator('option')).toHaveText(['No supported sides']);
@@ -341,7 +341,7 @@ test('reconciles color modes across printers, missing discovery and same-printer
   await expect(group.getByRole('radio')).toHaveCount(0);
   await expect(submit).toBeDisabled();
   await expect(
-    page.getByText('Print color modes are unavailable. Check the CUPS connection.'),
+    page.getByText('Print color modes are unavailable. Check the printer connection.'),
   ).toBeVisible();
   await printer.selectOption({ label: 'Unsupported color modes fixture' });
   await expect(group).toHaveText('Color modeNo supported color modes');

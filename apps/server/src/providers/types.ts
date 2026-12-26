@@ -46,3 +46,21 @@ export interface Provider {
     signal?: AbortSignal,
   ): Promise<void>;
 }
+
+export interface DiscoverySource {
+  // Report failures as warnings, so one broken source never hides the others.
+  discover(): Promise<DiscoveryResult>;
+}
+// `id` is persisted as Device.provider and routes every later operation on that
+// device. Never rename or reuse an id.
+interface HardwareBackend extends DiscoverySource {
+  readonly id: Exclude<Device['provider'], 'demo'>;
+  // Chooses the engine for a new address when several serve one device kind.
+  accepts(address: string): boolean;
+}
+export interface PrinterBackend
+  extends HardwareBackend, Pick<Provider, 'add' | 'inspect' | 'print' | 'poll' | 'cancel'> {}
+export interface ScannerBackend
+  extends HardwareBackend, Pick<Provider, 'add' | 'inspect' | 'scan'> {
+  scanSources(device: Device, source?: string, signal?: AbortSignal): Promise<ScanSources>;
+}

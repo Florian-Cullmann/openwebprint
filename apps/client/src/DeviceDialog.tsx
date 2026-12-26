@@ -78,7 +78,7 @@ export function DeviceDialog({
           ? device.name
           : demo
             ? t('Only simulated devices are available in demo mode.')
-            : t('Printers and scanners compatible with CUPS or SANE.')
+            : t('Printers and scanners supported by the server’s system.')
       }
       close={() => {
         if (!saving) close();
@@ -118,7 +118,7 @@ export function DeviceDialog({
               <p>
                 {demo
                   ? t('Find the prepared demo devices.')
-                  : t('Searches mDNS, CUPS and SANE. This can take up to 35 seconds.')}
+                  : t('Searches installed and network devices. This can take up to 35 seconds.')}
               </p>
               <button
                 className={s.primary}
@@ -214,8 +214,8 @@ export function DeviceDialog({
               {demo
                 ? t('Demo address')
                 : kind === 'printer'
-                  ? t('IPP address or CUPS queue')
-                  : t('SANE device ID')}
+                  ? t('Printer address or queue')
+                  : t('Scanner ID')}
               <input
                 name="address"
                 defaultValue={device?.address}
@@ -246,10 +246,10 @@ export function DeviceDialog({
                 ? t('Demo devices do not connect to hardware.')
                 : kind === 'printer'
                   ? t(
-                      'Use IPP Everywhere / AirPrint, or an existing CUPS queue as cups://QUEUE. Configure models that require a driver in CUPS first.',
+                      'On Windows, pick a printer from the search results. On Linux and macOS, use an IPP address or an existing queue as cups://QUEUE.',
                     )
                   : t(
-                      'Find the complete ID with scanimage -L. Depending on the model, scanners use eSCL, WSD or another installed SANE backend.',
+                      'On Windows, pick a scanner from the search results. On Linux and macOS, find the complete ID with scanimage -L.',
                     )}
             </p>
             <div className={s.modalActions}>

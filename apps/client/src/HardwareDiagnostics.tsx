@@ -30,11 +30,11 @@ function nextStep(check: HardwareReport['checks'][number]) {
   if (check.id === 'cups')
     return 'Start or repair the CUPS service on the server, then check again.';
   if (check.id === 'printers' && check.state === 'empty')
-    return 'Add a printer in Devices or your server’s CUPS settings. This checks configured queues, not all network printers.';
+    return 'Add a printer in your server’s system settings or in Devices. This checks configured queues, not all network printers.';
   if (check.id === 'scanners')
     return check.state === 'empty'
-      ? 'Check power, network/USB access and the installed SANE backend. Empty discovery does not mean a scanner is incompatible; try adding its supported address manually.'
-      : 'Scanner discovery failed. Check the SANE backend and network/USB access on the server, then retry.';
+      ? 'Check power, network/USB access and the installed scanner driver. An empty search does not mean a scanner is incompatible.'
+      : 'Scanner discovery failed. Check the scanner driver and network/USB access on the server, then retry.';
   return 'Review the server’s hardware installation and access permissions, then check again.';
 }
 
@@ -76,14 +76,14 @@ export function HardwareDiagnostics({ mode }: { mode: Mode }) {
       {mode === 'demo' ? (
         <p>
           {t(
-            'Demo mode uses simulated devices and needs no CUPS or SANE. Hardware diagnostics are disabled here; remove demo data to begin hardware setup. No real hardware is contacted.',
+            'Demo mode uses simulated devices and needs no drivers. Hardware diagnostics are disabled here; remove demo data to begin hardware setup. No real hardware is contacted.',
           )}
         </p>
       ) : (
         <>
           <p>
             {t(
-              'Check printing tools, the CUPS service and scanner discovery on the server running openwebprint. These read-only checks never print, acquire a scan, change queues or install software. They may take about a minute.',
+              'Check printing and scanner discovery on the server running openwebprint. These read-only checks never print, acquire a scan, change queues or install software. They may take about a minute.',
             )}
           </p>
           <p role="status">
@@ -136,7 +136,7 @@ export function HardwareDiagnostics({ mode }: { mode: Mode }) {
                         'These results describe the container, not its host. Host-installed tools and queues are separate. Repair the container image/services and its network or USB access on the host.',
                       )
                     : t(
-                        'Install dependencies on this server, not on the computer displaying the browser. Linux needs CUPS client/server, print filters and SANE utilities; sane-airscan supports network scanners where available. macOS supplies CUPS; install sane-backends using existing Homebrew. Vendor-only scanner drivers are not SANE drivers.',
+                        'Install drivers on this server, not on the computer displaying the browser. Linux needs CUPS, print filters and SANE utilities; macOS needs sane-backends for scanning; Windows needs the printer and WIA scanner drivers.',
                       )}
                 </p>
               )}

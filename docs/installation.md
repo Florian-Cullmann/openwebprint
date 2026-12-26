@@ -6,7 +6,7 @@ The end-user package runs the production web application in your browser. It inc
 
 ## Supported systems
 
-Windows is currently unsupported. Complete Windows installation, distribution, printing, and scanning are tracked in [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
+Windows printing and flatbed scanning are **experimental**, from a source checkout only, with one user report on real hardware (see [compatibility](hardware.md#compatibility)). Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 | System                    | Requirements                                                                                                                           | Real printers and scanners                            |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -16,6 +16,18 @@ Windows is currently unsupported. Complete Windows installation, distribution, p
 Linux musl/Alpine and 32-bit systems are not supported by these packages. Linux x64 also requires SSE4.2. Platform requirements follow the bundled [Node.js runtime](https://github.com/nodejs/node/blob/v24.22.3/BUILDING.md#platform-list) and [sharp binaries](https://sharp.pixelplumbing.com/install/#prebuilt-binaries). The OS and CPU are selected automatically. Internet access is required to download the installer/package, but the application runs locally afterward. Allow room for the package, an installed copy, and an update staging copy, plus your documents. Updates temporarily keep the previous application files as well.
 
 The package is a private application directory, not an operating-system sandbox. It runs with your user account's permissions. It does not include CUPS, SANE, vendor drivers, or a Linux environment.
+
+## Windows (experimental, from source)
+
+Install Node.js 24 or 26 and the printer and scanner drivers. In a checkout, using PowerShell:
+
+```powershell
+npm ci
+$env:DATA_DIR = "$env:LOCALAPPDATA\openwebprint"
+npm run dev
+```
+
+Open `http://localhost:5173`, choose **Start setup**, and add the devices found by the search. There is no installer, service or automatic start yet.
 
 ## Linux and macOS
 

@@ -148,7 +148,7 @@ export interface Device {
   kind: DeviceInput['kind'];
   address: string;
   location: string;
-  provider: 'demo' | 'cups' | 'sane';
+  provider: 'demo' | 'cups' | 'sane' | 'winspool' | 'wia';
   mode: Mode;
   status: DeviceStatus;
   target?: string;

@@ -3,6 +3,8 @@ import type { HardwareReport } from '@openwebprint/shared';
 import { fixture } from './helpers.js';
 const check = vi.hoisted(() => vi.fn());
 vi.mock('../../../scripts/install/hardware.mjs', () => ({ checkHardware: check }));
+// Windows uses its own checks. Stub both so that no test queries real devices.
+vi.mock('../src/providers/windows/diagnostics.js', () => ({ checkWindowsHardware: check }));
 let instance: Awaited<ReturnType<typeof fixture>> | undefined;
 afterEach(async () => {
   await instance?.close();

@@ -43,7 +43,9 @@ Capability reads are cached in SQLite settings per mode, configured scanner targ
 4. Add failure-path tests and fixtures for the actual library representation. IPP enum values may be decoded to strings (`completed`, `idle`), not numbers.
 5. Document platform dependencies, licensing, privileges, network boundaries, and hardware verification status.
 
-The current combined hardware provider delegates printing to CUPS and scanning to SANE. Only the demo provider generates output. Production code has no fallback to that provider. The server persists mode on every device and job and filters all lookups to the persisted active mode. Fresh installations seed nothing until the user explicitly chooses the demo. Removing demo data blocks new operations, drains running demo work, and deletes only demo records and their referenced files before starting hardware setup.
+`HardwareOrchestrator` implements `Provider` over separate `PrinterBackend` and `ScannerBackend` lists. Today these are CUPS (`cups.ts`) and SANE (`sane.ts`), with mDNS and the host snapshot as discovery-only sources. A new address goes to the first backend of its kind that accepts it; a saved device stays with the backend named by its persisted `provider` id, with no fallback to another engine. Never rename or reuse an id. On Windows, `platform.ts` registers `windows/print.ts` (queues already installed, PDF rendered by Windows) and `windows/scan.ts` (WIA, flatbed only), both through Windows PowerShell 5.1. See [ADR 0001](adr/0001-cross-platform-hardware-backends.md) for the planned engines.
+
+Only the demo provider generates output. Production code has no fallback to that provider. The server persists mode on every device and job and filters all lookups to the persisted active mode. Fresh installations seed nothing until the user explicitly chooses the demo. Removing demo data blocks new operations, drains running demo work, and deletes only demo records and their referenced files before starting hardware setup.
 
 `cupsIpp()` queries the local scheduler; arbitrary client-controlled IPP hosts are not passed to the Node HTTP client. New printer URIs go to CUPS after validation; reaching LAN devices is an intentional administrator capability. Discovery advertisements are untrusted and must pass the same checks as manually entered addresses.
 
@@ -74,6 +76,15 @@ Controlled tests cover cancellation during source probes, acquisition and PDF ex
 ## Verification boundaries
 
 Unit/integration tests use injected command and IPP request functions. A local HTTP IPP fixture additionally exercises real library serialization/parsing. Browser tests use the explicit demo provider and real document conversion. CI container tests verify daemon startup without hardware. Only a report from an actual device should be described as hardware-tested.
+
+`virtual-hardware.test.ts` runs the real `lp*` and `scanimage` tools and is skipped by default. It needs a disposable Linux machine with CUPS, a scheduler on `localhost:631` that allows queue administration, and the SANE `test` backend enabled in `/etc/sane.d/dll.conf`. A second CUPS queue can stand in for the printer (this is not an IPP Everywhere certification):
+
+```sh
+lpadmin -h localhost:631 -p owp_sink -E -v file:///dev/null \
+  -m drv:///sample.drv/generic.ppd -o printer-is-shared=true
+OWP_VIRTUAL_PRINTER_URI=ipp://localhost:631/printers/owp_sink \
+  npx vitest run apps/server/test/virtual-hardware.test.ts
+```
 
 ## Document retention
 

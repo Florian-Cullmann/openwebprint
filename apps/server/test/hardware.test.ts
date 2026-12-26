@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { join } from 'node:path';
 import {
   HardwareProvider,
   cupsIpp,
@@ -250,7 +251,7 @@ describe('CUPS/SANE contracts (stubbed transport, no physical device claims)', (
         '--device-name',
         scanner.target,
         '--format=png',
-        '--batch=/private/100%%/page-%d.png',
+        `--batch=${join('/private/100%%', 'page-%d.png')}`,
         '--batch-count=12',
         '--source',
         'ADF',
@@ -304,7 +305,12 @@ describe('CUPS/SANE contracts (stubbed transport, no physical device claims)', (
     ).rejects.toThrow('unavailable');
   });
   it('reads wrapped source lists without inventing duplex support (stubbed command)', async () => {
-    const scanner = { ...device, kind: 'scanner' as const, target: 'airscan:e0:Brother' };
+    const scanner = {
+      ...device,
+      kind: 'scanner' as const,
+      provider: 'sane' as const,
+      target: 'airscan:e0:Brother',
+    };
     const run = vi
       .fn()
       .mockResolvedValue(

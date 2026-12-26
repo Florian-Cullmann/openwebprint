@@ -59,8 +59,8 @@ export const publicMessages = {
     '{value1} is not installed. Check the hardware configuration.',
   value1_operation_timed_out_check_the_device_connection:
     '{value1}: operation timed out. Check the device connection.',
-  cups_did_not_return_a_valid_ipp_response: 'CUPS did not return a valid IPP response.',
-  invalid_cups_queue_name: 'Invalid CUPS queue name.',
+  cups_did_not_return_a_valid_ipp_response: 'The printer service did not return a valid response.',
+  invalid_cups_queue_name: 'Invalid printer queue name.',
   enter_a_valid_ipp_or_ipps_address: 'Enter a valid ipp:// or ipps:// address.',
   only_ipp_ipps_addresses_without_credentials_query_strings_or:
     'Only IPP/IPPS addresses without credentials, query strings or fragments are allowed.',
@@ -69,7 +69,7 @@ export const publicMessages = {
   invalid_airscan_discovery_address: 'Invalid AirScan discovery address.',
   invalid_airscan_url: 'Invalid AirScan URL.',
   cups_did_not_return_a_job_id_check_the:
-    'CUPS did not return a job ID. Check the queue before printing again.',
+    'The printer service did not return a job ID. Check the printer queue before printing again.',
   invalid_job_id: 'Invalid job ID.',
   the_scanner_does_not_support_the_selected_source:
     'The scanner does not support the selected source.',
@@ -111,11 +111,11 @@ export const publicMessages = {
   this_printer_is_offline_check_its_connection_or_select:
     'This printer is offline. Check its connection or select another printer.',
   unable_to_retrieve_print_options_check_the_cups_connection:
-    'Unable to retrieve print options. Check the CUPS connection.',
+    'Unable to retrieve print options. Check the printer connection.',
   unable_to_retrieve_supported_print_sides_check_the_cups:
-    'Unable to retrieve supported print sides. Check the CUPS connection.',
+    'Unable to retrieve supported print sides. Check the printer connection.',
   unable_to_retrieve_supported_print_color_modes_check_the:
-    'Unable to retrieve supported print color modes. Check the CUPS connection.',
+    'Unable to retrieve supported print color modes. Check the printer connection.',
   print_actual_size_unsupported:
     'This printer does not report support for actual size. Choose another printer or scaling option.',
   print_image_physical_size_unavailable:
@@ -149,7 +149,7 @@ export const publicMessages = {
   job_not_found: 'Job not found.',
   this_scan_operation_cannot_be_canceled: 'This scan operation cannot be canceled.',
   this_job_cannot_be_canceled_check_unconfirmed_submissions_directly:
-    'This job cannot be canceled. Check unconfirmed submissions directly in CUPS.',
+    'This job cannot be canceled. Check unconfirmed submissions directly in the print queue.',
   active_jobs_cannot_be_deleted: 'Active jobs cannot be deleted.',
   another_setup_operation_is_in_progress: 'Another setup operation is in progress.',
   setup_is_changing_please_try_again: 'Setup is changing. Please try again.',
@@ -220,8 +220,9 @@ export const publicMessages = {
   scan_cleanup_failed:
     'The document was saved, but obsolete files could not be removed. Check scan storage permissions.',
   job_status_unavailable: 'Job status is currently unavailable.',
-  cups_job_status_unavailable: 'CUPS job status is currently unavailable.',
-  cups_aborted: 'CUPS aborted this job. Check the CUPS logs.',
+  cups_job_status_unavailable: 'Print job status is currently unavailable.',
+  cups_aborted:
+    'The print service reported that this job failed. Check printer status and server logs.',
   scan_resolution_unknown:
     'Scanner resolutions are unknown. Choose a fallback resolution (150, 300 or 600 dpi), or retry discovery.',
   scan_resolution_unsupported:
@@ -230,6 +231,22 @@ export const publicMessages = {
   scan_color_unsupported:
     'The scanner does not support the selected color mode for this paper source.',
   device_add_failed: 'Unable to add device.',
+  hardware_unsupported_system:
+    'Printing and scanning with hardware are not yet supported on this operating system.',
+  hardware_backend_unavailable:
+    'This device needs a hardware backend that is not available on this system.',
+  windows_scanner_missing:
+    'Windows no longer lists this scanner. Check its power and connection, then retry.',
+  windows_media: 'The printer does not support the selected paper size.',
+  windows_failed:
+    'Windows could not complete the operation. Check that the device is powered on and reachable, then retry.',
+  windows_printer_choice: 'Choose a Windows printer from the discovery results.',
+  windows_scanner_choice: 'Choose a Windows scanner from the discovery results.',
+  windows_status: 'Status is reported by Windows and does not confirm physical connectivity.',
+  windows_unreadable: 'Windows could not read this printer.',
+  windows_left_queue:
+    'The job left the Windows queue. Check the printed pages before printing again.',
+  windows_flatbed_only: 'Only flatbed scanning is supported on Windows for now.',
   recovered_page: 'Acquisition incomplete. Kept {value1} recovered page.',
   recovered_pages: 'Acquisition incomplete. Kept {value1} recovered pages.',
 } as const;

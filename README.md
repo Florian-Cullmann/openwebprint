@@ -79,7 +79,7 @@ OPENWEBPRINT_VERSION=v0.1.0-beta.4 sh install-openwebprint.sh
 
 Open **http://127.0.0.1:3001**, then choose **Try demo** or **Start setup**. The commands pin the published beta explicitly. See the [installation guide](docs/installation.md) for supported OS versions, hardware prerequisites, updates, backups, logs, and uninstall.
 
-**Windows is currently unsupported**, including installation, printing, and scanning. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14) for progress.
+Windows printing and flatbed scanning are **experimental**, from a source checkout only, with one user report on real hardware (see [compatibility](docs/hardware.md#compatibility)). Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 ### Run from source (development)
 
@@ -119,7 +119,7 @@ Use the [self-hosting guide](docs/self-hosting.md) for production source deploym
 
 ## Hardware support and honest limits
 
-- **Printing uses CUPS; scanning uses SANE**, including eSCL/WSD through sane-airscan where available. Older devices may need separately installed drivers. The app and bundled hardware stack are open source; proprietary vendor drivers are not bundled.
+- **Linux and macOS print through CUPS and scan through SANE** (Windows: installed printers and WIA), including eSCL/WSD through sane-airscan where available. Older devices may need separately installed drivers. The app and bundled hardware stack are open source; proprietary vendor drivers are not bundled.
 - **Compatibility is model-specific.** Real discovery and printing have been confirmed for a Brother DCP-L2620DW; physical scanning for that model remains unconfirmed. See [hardware validation](docs/hardware.md#hardware-validation) and report your own results. Demo devices and automated tests do not certify hardware.
 - **Job status reflects the backend.** Reported completion does not prove physical paper output. Unknown outcomes remain unconfirmed, and failed submissions are never automatically retried. Check the printer before reprinting.
 - **Current limits:** no OCR, cloud relay, printer firmware management, ink-level estimates, remote CUPS authentication, or import of jobs submitted outside the app. PDF uploads are rebuilt with forms flattened and annotations omitted; signatures are not validated. Upload trusted documents.
