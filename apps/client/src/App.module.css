@@ -563,6 +563,27 @@
   padding: 25px 0;
   border-bottom: 1px solid var(--line);
 }
+.storageVolumes {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.storageVolumes ul {
+  padding-inline-start: 20px;
+  margin-top: 4px;
+}
+.storageVolumes code {
+  overflow-wrap: anywhere;
+}
+.storageLinks {
+  display: flex;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+}
+:global(#document-retention) {
+  scroll-margin-top: 20px;
+}
 .settingsCard:first-child {
   padding-top: 0;
 }
@@ -1661,6 +1682,79 @@
   gap: 16px;
   min-width: 0;
 }
+.blankPageReview {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  margin: 0 10px 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.blankPageActions,
+.blankSensitivity,
+.blankPageCandidate,
+.blankPageCandidate label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.blankPageActions,
+.blankPageCandidate {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  width: 100%;
+}
+.blankSensitivity select {
+  width: auto;
+}
+.blankPageProgress {
+  width: 100%;
+  font-size: 13px;
+}
+.blankPageProgress progress {
+  display: block;
+  width: 100%;
+  accent-color: var(--accent);
+}
+.blankPageCandidate {
+  padding: 4px 8px;
+  background: var(--soft);
+  border-top: 1px solid var(--line);
+}
+.blankPageCandidate label,
+.blankPageCandidate button {
+  min-height: 32px;
+}
+.blankPageCandidate input {
+  flex: 0 0 auto;
+  width: 18px;
+  min-height: 18px;
+  accent-color: var(--accent);
+}
+.blankPageFullPreview {
+  display: grid;
+  justify-items: center;
+  max-height: 65dvh;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.blankPageFullPreview img {
+  display: block;
+  background: white;
+  max-width: 100%;
+  max-height: 65dvh;
+  object-fit: contain;
+}
+.blankPageFullPreview[data-actual-size='true'] {
+  display: block;
+}
+.blankPageFullPreview[data-actual-size='true'] img {
+  max-width: none;
+  max-height: none;
+}
 .scanPages {
   position: relative;
   display: grid;
@@ -1709,6 +1803,46 @@
 .scanDuplex input {
   width: auto;
 }
+.scanMargins {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+.scanMarginEditor {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.scanMarginEditor legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.scanMarginInputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (min-width: 560px) {
+  .scanMarginInputs {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.scanMarginInputs label {
+  min-width: 0;
+}
+.scanMarginActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 
 .scanDialog {
   width: min(1120px, calc(100vw - 32px));
@@ -1717,6 +1851,9 @@
   grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr);
   align-items: start;
   gap: 28px;
+}
+.scanLayout[hidden] {
+  display: none;
 }
 .scanPreviewPane {
   min-width: 0;
@@ -2149,4 +2286,53 @@
   margin: 2px 0;
   border: 0;
   border-top: 1px solid var(--line);
+}
+
+.duplexPreview {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.duplexNavigation,
+.duplexActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.duplexNavigation h3 {
+  margin-right: auto;
+}
+.duplexPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.duplexPair figure {
+  margin: 0;
+  min-width: 0;
+}
+.duplexPair figcaption {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.duplexPair figure > div {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  overflow: hidden;
+}
+.duplexPair img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
 }

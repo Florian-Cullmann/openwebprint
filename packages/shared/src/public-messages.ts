@@ -1,5 +1,9 @@
 // Public, safe messages. Codes are part of the API contract: keep them stable.
 export const publicMessages = {
+  manual_duplex_source: 'Choose a single-sided feeder source for manual two-sided scanning.',
+  manual_duplex_mismatch: 'Review and accept the unmatched pages before saving.',
+  manual_duplex_limit: 'Manual two-sided scanning needs room for at least one front and one back.',
+  manual_duplex_canceled: 'Back scan canceled. The front pages are available in the draft.',
   history_date_range: 'Choose an end date on or after the start date.',
   rename_scan_only: 'Only scans can be renamed.',
   rename_scan_busy: 'Wait for the scan operation to finish before renaming.',
@@ -75,6 +79,15 @@ export const publicMessages = {
     'Scanner paper sources are unavailable. Retry discovery or use the device default.',
   batch_scanning_requires_a_document_feeder: 'Batch scanning requires a document feeder.',
   the_scanner_does_not_support_the_duplex_option: 'The scanner does not support the duplex option.',
+  scan_margins_leave_no_area: 'The skipped edges leave no area to scan. Reduce them.',
+  scan_margins_unsupported:
+    'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.',
+  scan_margins_measure_too_dark:
+    'The measuring scan is too dark. Leave the glass empty with the lid closed, or load one blank white sheet into the feeder, then measure again.',
+  scan_margins_not_applied:
+    'The scanner does not move its scan area as requested, so skipped edges cannot keep its dark frame out.',
+  scan_margins_measure_dark_edge:
+    'Something dark covers an edge of the measuring scan. Remove any document, close the lid and measure again.',
   could_not_remove_a_document_file_check_file_permissions:
     'Could not remove a document file. Check file permissions and try again.',
   this_document_has_expired_or_was_deleted_upload_it:
@@ -102,7 +115,13 @@ export const publicMessages = {
   unable_to_retrieve_supported_print_sides_check_the_cups:
     'Unable to retrieve supported print sides. Check the printer connection.',
   unable_to_retrieve_supported_print_color_modes_check_the:
-    'Unable to retrieve supported print color modes. Check the printer connection.',
+    'Unable to retrieve supported print color modes. Check the CUPS connection.',
+  print_actual_size_unsupported:
+    'This printer does not report support for actual size. Choose another printer or scaling option.',
+  print_image_physical_size_unavailable:
+    'This image does not have a usable physical size. Use a PDF or choose Fit to page.',
+  print_pdf_custom_page_units:
+    'Actual size is unavailable for PDFs with custom page units. Use a standard PDF or choose Fit to page.',
   this_device_does_not_support_the_selected_print_options:
     'This device does not support the selected print options.',
   the_selected_device_is_not_a_scanner: 'The selected device is not a scanner.',
@@ -121,6 +140,9 @@ export const publicMessages = {
     'This recovery changed. Reopen the scan before trying again.',
   these_recoverable_pages_have_expired_start_a_new_scan:
     'These recoverable pages have expired. Start a new scan.',
+  could_not_analyze_the_scanned_page: 'Could not analyze the scanned page.',
+  a_blank_page_check_is_already_running_try_again_shortly:
+    'A blank page check is already running. Try again shortly.',
   this_scan_changed_reopen_it_before_editing: 'This scan changed. Reopen it before editing.',
   keep_at_least_one_scanned_page_and_include_each:
     'Keep at least one scanned page and include each page at most once.',
@@ -189,6 +211,9 @@ export const publicMessages = {
   server_restarted:
     'The server restarted during this operation. Check the device before trying again.',
   print_submission_failed: 'Print submission failed.',
+  storage_full: 'Server storage is full or its quota was reached. Free space and try again.',
+  storage_full_after_print:
+    'Print status could not be saved because server storage is full. Check the printer before trying again.',
   scan_failed: 'Scan failed.',
   scan_canceled:
     'Scan canceled. New pages from this operation were discarded. Previously saved pages were kept.',

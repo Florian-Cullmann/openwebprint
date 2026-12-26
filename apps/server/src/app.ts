@@ -16,9 +16,13 @@ import {
   deviceInputSchema,
   deviceUpdateSchema,
   printOptionsSchema,
+  printScalingSchema,
   scanOptionsSchema,
+  duplexPairingSchema,
   scanChoiceSchema,
+  scanMarginsSchema,
   scanPagesSchema,
+  MAX_SCAN_PAGES,
   scanExportSchema,
   retentionSchema,
   historyFiltersSchema,
@@ -29,7 +33,7 @@ import { Store, storedScanPages } from './store.js';
 import { Auth } from './auth.js';
 import { Workspace } from './workspace.js';
 import type { Provider } from './providers/types.js';
-import { AppError } from './errors.js';
+import { AppError, storageError } from './errors.js';
 import { retentionPolicy } from './retention.js';
 import { MAX_UPLOAD, normalizeDocument, renderScanPage } from './documents.js';
 
@@ -90,8 +94,9 @@ export async function createApp(
         ...publicErrorBody('Please check your input.'),
         details: error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
       });
-    if (error instanceof AppError)
-      return reply.code(error.statusCode).send(publicErrorBody(error.message));
+    const knownError = storageError(error) ?? error;
+    if (knownError instanceof AppError)
+      return reply.code(knownError.statusCode).send(publicErrorBody(knownError.message));
     const e = error as { statusCode?: number; code?: string };
     if (e.statusCode && e.statusCode < 500)
       return reply.code(e.statusCode).send({
@@ -205,6 +210,13 @@ export async function createApp(
     return workspace.saveStorage(path, true);
   });
   app.get('/api/storage', async () => ({ path: workspace.scanRoot }));
+  app.get('/api/storage/usage', async () => workspace.storage.summary(workspace.scanRoot));
+  app.get('/api/storage/availability', async (req) => {
+    const { operation, jobId } = z
+      .object({ operation: z.enum(['scan', 'print']), jobId: z.uuid().optional() })
+      .parse(req.query);
+    return { status: await workspace.storageAvailability(operation, jobId) };
+  });
   app.put('/api/storage', async (req) => {
     const { path } = z.object({ path: z.string().trim().min(1).max(1024) }).parse(req.body);
     return workspace.saveStorage(path);
@@ -270,9 +282,13 @@ export async function createApp(
     const input = renameScanSchema.parse(req.body);
     return workspace.run((service) => service.renameScan(idParam.parse(req.params).id, input));
   });
-  app.get('/api/jobs/:id', async (req) =>
-    workspace.run((service) => service.publicJob(service.job(idParam.parse(req.params).id))),
-  );
+  app.get('/api/jobs/:id', async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { requireFile } = z.object({ requireFile: z.literal('1').optional() }).parse(req.query);
+    return workspace.run((service) =>
+      service.publicJob(requireFile ? service.availableJob(id) : service.job(id)),
+    );
+  });
   let discovery: Promise<Awaited<ReturnType<Provider['discover']>>> | undefined;
   app.post(
     '/api/devices/discover',
@@ -363,6 +379,7 @@ export async function createApp(
     return reply.code(201).send(job);
   });
   app.post('/api/documents/preview', async (req, reply) => {
+    const { scaling } = z.object({ scaling: printScalingSchema.optional() }).parse(req.query);
     let file: { data: Buffer; mime: string } | undefined;
     for await (const part of req.parts()) {
       if (part.type !== 'file' || part.fieldname !== 'file')
@@ -371,7 +388,7 @@ export async function createApp(
       if (part.file.truncated) throw new AppError(413, 'The file exceeds 25 MB.');
     }
     if (!file) throw new AppError(400, 'Choose a file.');
-    const document = await workspace.run(() => normalizeDocument(file.data, file.mime));
+    const document = await workspace.run(() => normalizeDocument(file.data, file.mime, scaling));
     return reply.type('application/pdf').send(document);
   });
   app.post('/api/scans/export', async (req, reply) => {
@@ -407,6 +424,7 @@ export async function createApp(
         deviceId: z.uuid(),
         deviceAddress,
         options: scanOptionsSchema,
+        manualDuplex: z.boolean().optional(),
         jobId: z.uuid().optional(),
       })
       .parse(req.body);
@@ -414,7 +432,13 @@ export async function createApp(
       .code(202)
       .send(
         await workspace.run((service) =>
-          service.scan(input.deviceId, input.options, input.jobId, input.deviceAddress),
+          service.scan(
+            input.deviceId,
+            input.options,
+            input.jobId,
+            input.deviceAddress,
+            input.manualDuplex,
+          ),
         ),
       );
   });
@@ -426,21 +450,92 @@ export async function createApp(
       service.scanSources(idParam.parse(req.params).id, source, refresh === 'true'),
     );
   });
+  app.put('/api/devices/:id/scan-margins', async (req) => {
+    const input = z
+      .object({ source: scanChoiceSchema.optional(), margins: scanMarginsSchema, deviceAddress })
+      .strict()
+      .parse(req.body);
+    return workspace.run((service) =>
+      service.setScanMargins(
+        idParam.parse(req.params).id,
+        input.source,
+        input.margins,
+        input.deviceAddress,
+      ),
+    );
+  });
+  app.post('/api/devices/:id/scan-margins/measure', async (req) => {
+    const input = z
+      .object({ source: scanChoiceSchema.optional(), deviceAddress })
+      .strict()
+      .parse(req.body ?? {});
+    return workspace.run((service) =>
+      service.measureScanMargins(idParam.parse(req.params).id, input.source, input.deviceAddress),
+    );
+  });
+  app.get('/api/scans/:id/blank-pages', async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const { revision, offset } = z
+      .object({
+        revision: z.string().min(1).max(80),
+        offset: z.coerce
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_SCAN_PAGES - 1),
+      })
+      .parse(req.query);
+    const controller = new AbortController();
+    const disconnected = () => controller.abort();
+    reply.raw.once('close', disconnected);
+    try {
+      return await workspace.run((service) =>
+        service.blankPages(id, revision, offset, controller.signal),
+      );
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      reply.raw.off('close', disconnected);
+    }
+  });
   app.post('/api/scans/:id/pages', async (req) => {
     const input = scanPagesSchema.parse(req.body);
     return workspace.run((service) =>
       service.editScan(idParam.parse(req.params).id, input.revision, input.pages),
     );
   });
+  app.post('/api/scans/:id/backs', async (req, reply) => {
+    const { revision } = z.object({ revision: z.uuid() }).parse(req.body);
+    return reply
+      .code(202)
+      .send(
+        await workspace.run((service) => service.scanBacks(idParam.parse(req.params).id, revision)),
+      );
+  });
+  app.get('/api/scans/:id/draft/:pageId', async (req, reply) => {
+    const { id, pageId } = idParam.extend({ pageId: z.uuid() }).parse(req.params);
+    const { revision } = z.object({ revision: z.uuid() }).parse(req.query);
+    const service = workspace.service;
+    const page = service.duplexPreview(id, revision, pageId);
+    const { image } = await renderScanPage(page, true, true);
+    service.duplexPreview(id, revision, pageId);
+    return reply.header('Cache-Control', 'no-store').type('image/png').send(image);
+  });
   app.post('/api/scans/:id/recovery', async (req) => {
     const input = z
       .object({
         revision: z.string().min(1).max(80),
-        action: z.enum(['keep', 'discard']),
+        action: z.enum(['keep', 'discard', 'discard-backs']),
+        pairing: duplexPairingSchema.optional(),
       })
       .parse(req.body);
     return workspace.run((service) =>
-      service.resolveRecovery(idParam.parse(req.params).id, input.revision, input.action),
+      service.resolveRecovery(
+        idParam.parse(req.params).id,
+        input.revision,
+        input.action,
+        input.pairing,
+      ),
     );
   });
   app.get('/api/scans/:id/pages/:pageId/export', async (req, reply) => {
@@ -471,19 +566,20 @@ export async function createApp(
   });
   app.get('/api/scans/:id/pages/:pageId', async (req, reply) => {
     const { id, pageId } = idParam.extend({ pageId: z.uuid() }).parse(req.params);
-    const { rendered, thumbnail } = z
-      .object({ rendered: z.literal('1').optional(), thumbnail: z.literal('1').optional() })
+    const { rendered, thumbnail, revision } = z
+      .object({
+        rendered: z.literal('1').optional(),
+        thumbnail: z.literal('1').optional(),
+        revision: z.string().min(1).max(80).optional(),
+      })
       .parse(req.query);
     if (thumbnail)
       return reply.type('image/png').send(await workspace.service.scanThumbnail(id, pageId));
-    const job = workspace.service.job(id);
-    if (job.kind !== 'scan' || !job.hasFile) throw new AppError(404, 'Page unavailable.');
-    workspace.service.availableJob(id);
-    const page = storedScanPages(job).find((page) => page.id === pageId);
-    if (!page) throw new AppError(404, 'Page unavailable.');
-    return reply
-      .type('image/png')
-      .send(rendered ? (await renderScanPage(page)).image : await readFile(page.path));
+    const service = workspace.service;
+    const page = service.previewScanPage(id, pageId, revision);
+    const image = rendered ? (await renderScanPage(page)).image : await readFile(page.path);
+    if (revision !== undefined) service.previewScanPage(id, pageId, revision);
+    return reply.type('image/png').send(image);
   });
   app.post('/api/jobs/:id/cancel', async (req) =>
     workspace.run((service) => service.cancel(idParam.parse(req.params).id)),

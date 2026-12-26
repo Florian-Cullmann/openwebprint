@@ -16,9 +16,11 @@ import { Service } from './service.js';
 import { DemoProvider } from './providers/demo.js';
 import { createHardwareProvider } from './providers/platform.js';
 import type { Provider } from './providers/types.js';
-import { AppError } from './errors.js';
+import { AppError, storageError } from './errors.js';
+import { savedScanRoot, StorageMonitor } from './storage-usage.js';
 
 export class Workspace {
+  readonly storage: StorageMonitor;
   readonly demo: Service;
   readonly hardware: Service;
   private transitioning = false;
@@ -28,6 +30,7 @@ export class Workspace {
     readonly config: Config,
     providers: { demo?: Provider; hardware?: Provider } = {},
   ) {
+    this.storage = new StorageMonitor(store);
     this.demo = new Service(store, 'demo', providers.demo ?? new DemoProvider());
     this.hardware = new Service(
       store,
@@ -44,6 +47,15 @@ export class Workspace {
   }
   get scanRoot() {
     return this.store.setting('scan-root') ?? join(this.config.dataDir, 'scans');
+  }
+  storageAvailability(operation: 'scan' | 'print', jobId?: string) {
+    const service = this.service;
+    const job = operation === 'scan' && jobId ? service.job(jobId) : undefined;
+    if (job && job.kind !== 'scan') throw new AppError(404, 'Job not found.');
+    return this.storage.availability(
+      (job && savedScanRoot(job)) ??
+        (operation === 'scan' && this.mode === 'hardware' ? this.scanRoot : service.filesDir),
+    );
   }
   get service() {
     return this.mode === 'demo' ? this.demo : this.hardware;
@@ -195,10 +207,13 @@ export class Workspace {
       await unlink(probe);
       probe = undefined;
       return resolved;
-    } catch {
-      throw new AppError(
-        422,
-        'Unable to write to this folder. Check the server path, permissions and Docker mounts.',
+    } catch (error) {
+      throw (
+        storageError(error) ??
+        new AppError(
+          422,
+          'Unable to write to this folder. Check the server path, permissions and Docker mounts.',
+        )
       );
     } finally {
       if (probe) await unlink(probe).catch(() => {});

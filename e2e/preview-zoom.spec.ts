@@ -241,18 +241,28 @@ test('inspect small text with zoom, pan, reset, retained previews and invalid PD
       hasFile: true,
       createdAt: now,
       updatedAt: now,
-      options: { copies: 1, color: 'monochrome', sides: 'one-sided', media: 'iso_a4_210x297mm' },
+      options: {
+        copies: 1,
+        color: 'monochrome',
+        sides: 'one-sided',
+        media: 'iso_a4_210x297mm',
+        scaling: 'fit-to-page',
+      },
     };
-    let submitted = '';
-    await page.route('**/api/print', (route) => {
-      submitted = route.request().postData() ?? '';
+    let submitted: unknown;
+    await page.route('**/api/print', async (route) => {
+      const request = route.request();
+      const form = await new Response(new Uint8Array(request.postDataBuffer() ?? []), {
+        headers: { 'content-type': request.headers()['content-type'] },
+      }).formData();
+      submitted = JSON.parse(String(form.get('options')));
       return route.fulfill({ status: 201, json: job });
     });
     await page.getByRole('button', { name: 'Start demo print', exact: true }).click();
     await expect(
       page.getByRole('heading', { name: 'Demo job submitted.', exact: true }),
     ).toBeVisible();
-    expect(submitted).toContain(JSON.stringify(job.options));
+    expect(submitted).toEqual(job.options);
     await page.getByRole('button', { name: 'Done', exact: true }).click();
     snapshot.jobs.push(job);
     await page.route(`**/api/jobs/${job.id}/document`, (route) =>

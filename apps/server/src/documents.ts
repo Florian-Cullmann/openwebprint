@@ -1,5 +1,7 @@
 import {
   PDFDocument,
+  PDFName,
+  PDFNumber,
   PDFRawStream,
   concatTransformationMatrix,
   degrees,
@@ -10,13 +12,16 @@ import {
 } from 'pdf-lib';
 import sharp from 'sharp';
 import { readFile, lstat, writeFile } from 'node:fs/promises';
+import { crc32 } from 'node:zlib';
 import type { StoredScanPage } from './store.js';
-import { AppError } from './errors.js';
+import { AppError, storageError } from './errors.js';
 import {
+  blankPageSensitivities,
   MAX_SCAN_PIXELS,
   SCAN_SIZE_ERROR,
   resolvePrintPages,
   type PrintOptions,
+  type PrintScaling,
 } from '@openwebprint/shared';
 
 export const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -30,6 +35,19 @@ export async function selectPrintPages(buffer: Buffer, options: PrintOptions): P
   } catch (error) {
     throw new AppError(400, (error as Error).message);
   }
+  if (options.scaling === 'actual-size') {
+    for (const number of pages) {
+      // CUPS PDF filters don't consistently honor non-default PDF user units.
+      const unit = source.context.lookup(
+        source.getPage(number - 1).node.get(PDFName.of('UserUnit')),
+      );
+      if (unit !== undefined && (!(unit instanceof PDFNumber) || unit.asNumber() !== 1))
+        throw new AppError(
+          422,
+          'Actual size is unavailable for PDFs with custom page units. Use a standard PDF or choose Fit to page.',
+        );
+    }
+  }
   // Preserve the original bytes for all-page submissions, including saved large scans.
   if (pages.length === source.getPageCount()) return buffer;
   const selected = await PDFDocument.create();
@@ -41,7 +59,11 @@ export async function selectPrintPages(buffer: Buffer, options: PrintOptions): P
   return Buffer.from(await selected.save());
 }
 
-export async function normalizeDocument(buffer: Buffer, claimedType: string): Promise<Buffer> {
+export async function normalizeDocument(
+  buffer: Buffer,
+  claimedType: string,
+  scaling?: PrintScaling,
+): Promise<Buffer> {
   if (buffer.length === 0 || buffer.length > MAX_UPLOAD)
     throw new AppError(413, 'The file must be between 1 byte and 25 MB.');
   if (buffer.subarray(0, 5).toString() === '%PDF-') {
@@ -73,17 +95,63 @@ export async function normalizeDocument(buffer: Buffer, claimedType: string): Pr
   if ((!png && !jpeg) || claimedType !== (png ? 'image/png' : 'image/jpeg'))
     throw new AppError(415, 'Only valid PDF, PNG and JPEG files are allowed.');
   try {
-    const image = await sharp(buffer, { limitInputPixels: 40_000_000 })
+    const input = sharp(buffer, { limitInputPixels: 40_000_000 });
+    const metadata = scaling === 'actual-size' ? await input.metadata() : undefined;
+    const { data: image, info } = await input
       .rotate()
       .flatten({ background: '#fff' })
       .png()
-      .toBuffer();
-    return await imageToPdf(image);
+      .toBuffer({ resolveWithObject: true });
+    if (!metadata) return await imageToPdf(image);
+    // PNG's pHYs is authoritative. For JPEG, libvips reads JFIF/EXIF density
+    // and writes both axes to the intermediate PNG. Without an explicit unit,
+    // a decoder default or a pixel aspect ratio is not a physical resolution.
+    const density = png
+      ? pngPixelsPerMetre(buffer)
+      : metadata.resolutionUnit && metadata.density
+        ? pngPixelsPerMetre(image)
+        : undefined;
+    if (density) {
+      // Auto-orient rotates the pixels but does not rotate libvips' density fields.
+      const [x, y] = (metadata.orientation ?? 1) >= 5 ? [density[1], density[0]] : density;
+      const inchesPerMetre = 1000 / 25.4;
+      const width = (info.width * 72 * inchesPerMetre) / x;
+      const height = (info.height * 72 * inchesPerMetre) / y;
+      // Do not emit pages outside the PDF page-size limit without custom UserUnit.
+      if (width >= 3 && height >= 3 && width <= 14_400 && height <= 14_400)
+        return await imageToPdf(image, [width, height]);
+    }
   } catch {
     throw new AppError(422, 'The image is damaged or exceeds 40 megapixels.');
   }
+  throw new AppError(
+    422,
+    'This image does not have a usable physical size. Use a PDF or choose Fit to page.',
+  );
 }
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function pngPixelsPerMetre(png: Buffer): [number, number] | undefined {
+  for (let offset = 8; offset + 12 <= png.length;) {
+    const length = png.readUInt32BE(offset);
+    const end = offset + length + 12;
+    if (end > png.length) return;
+    const type = png.toString('ascii', offset + 4, offset + 8);
+    if (type === 'IDAT' || type === 'IEND') return;
+    if (type === 'pHYs') {
+      if (
+        length !== 9 ||
+        png[offset + 16] !== 1 ||
+        crc32(png.subarray(offset + 4, end - 4)) !== png.readUInt32BE(end - 4)
+      )
+        return;
+      const x = png.readUInt32BE(offset + 8);
+      const y = png.readUInt32BE(offset + 12);
+      if (x > 0 && y > 0) return [x, y];
+      return;
+    }
+    offset = end;
+  }
+}
 interface EmbeddedImage {
   width: number;
   height: number;
@@ -163,9 +231,13 @@ async function embedPng(pdf: PDFDocument, png: Buffer): Promise<EmbeddedImage> {
     draw: (page, x, y, width, height) => page.drawImage(image, { x, y, width, height }),
   };
 }
-export async function imageToPdf(image: Buffer): Promise<Buffer> {
+async function imageToPdf(image: Buffer, actualSize?: [number, number]): Promise<Buffer> {
   const pdf = await PDFDocument.create();
   const png = await embedPng(pdf, image);
+  if (actualSize) {
+    png.draw(pdf.addPage(actualSize), 0, 0, ...actualSize);
+    return Buffer.from(await pdf.save());
+  }
   const page = pdf.addPage([595.28, 841.89]);
   const scale = Math.min(555.28 / png.width, 801.89 / png.height);
   const width = png.width * scale;
@@ -215,8 +287,8 @@ export async function exportScanPages(
       const page = pdf.addPage([width, height]);
       png.draw(page, 0, 0, width, height);
       page.setRotation(degrees(source.rotation));
-      if (index === 0)
-        await sharp(image, { limitInputPixels: MAX_SCAN_PIXELS })
+      if (index === 0) {
+        const preview = await sharp(image, { limitInputPixels: MAX_SCAN_PIXELS })
           .rotate(source.rotation)
           .resize({
             width: SCAN_THUMBNAIL_SIZE,
@@ -225,11 +297,13 @@ export async function exportScanPages(
             withoutEnlargement: true,
           })
           .png()
-          .toFile(previewPath);
+          .toBuffer();
+        await writeFile(previewPath, preview, { mode: 0o600 });
+      }
     }
     await writeFile(pdfPath, await pdf.save(), { mode: 0o600 });
   } catch (error) {
-    const knownError = scanDecodeError(error);
+    const knownError = storageError(error) ?? scanDecodeError(error);
     if (knownError) throw knownError;
     throw new AppError(
       422,
@@ -250,25 +324,30 @@ function scanDecodeError(error: unknown) {
     return new AppError(422, SCAN_SIZE_ERROR);
 }
 
+async function scanPageInput(source: StoredScanPage) {
+  const pipeline = sharp(source.path, { limitInputPixels: MAX_SCAN_PIXELS });
+  const { width, height, density } = await pipeline.metadata();
+  if (!width || !height) throw new Error('Missing image dimensions');
+  if (source.crop) {
+    const crop = source.crop;
+    if (
+      !Object.values(crop).every(Number.isSafeInteger) ||
+      crop.x < 0 ||
+      crop.y < 0 ||
+      crop.width <= 0 ||
+      crop.height <= 0 ||
+      crop.x + crop.width > width ||
+      crop.y + crop.height > height
+    )
+      throw new AppError(400, 'The crop must be a non-empty rectangle within the original page.');
+    pipeline.extract({ left: crop.x, top: crop.y, width: crop.width, height: crop.height });
+  }
+  return { pipeline, width, height, density };
+}
+
 export async function renderScanPage(source: StoredScanPage, rotate = true, thumbnail = false) {
   try {
-    const pipeline = sharp(source.path, { limitInputPixels: MAX_SCAN_PIXELS });
-    const { width, height, density } = await pipeline.metadata();
-    if (!width || !height) throw new Error('Missing image dimensions');
-    if (source.crop) {
-      const crop = source.crop;
-      if (
-        !Object.values(crop).every(Number.isSafeInteger) ||
-        crop.x < 0 ||
-        crop.y < 0 ||
-        crop.width <= 0 ||
-        crop.height <= 0 ||
-        crop.x + crop.width > width ||
-        crop.y + crop.height > height
-      )
-        throw new AppError(400, 'The crop must be a non-empty rectangle within the original page.');
-      pipeline.extract({ left: crop.x, top: crop.y, width: crop.width, height: crop.height });
-    }
+    const { pipeline, width, height, density } = await scanPageInput(source);
     let image: Buffer;
     if (thumbnail) {
       // Sharp can move rotation before extraction when resizing in the same
@@ -305,6 +384,80 @@ export async function renderScanPage(source: StoredScanPage, rotate = true, thum
       422,
       'The scanned pages could not be converted to PDF. Check scan storage and try again.',
     );
+  }
+}
+
+// Cap output to 2.56 MP and preserve thin marks better than the 512px thumbnails.
+const BLANK_ANALYSIS_SIZE = 1600;
+const MIN_PAPER_LIGHTNESS = 225;
+const inkThresholds = [
+  { connected: 5, isolated: 16 },
+  { connected: 9, isolated: 26 },
+  { connected: 16, isolated: 40 },
+];
+
+export async function checkBlankPage(source: StoredScanPage, signal: AbortSignal) {
+  try {
+    const { pipeline } = await scanPageInput(source);
+    signal.throwIfAborted();
+    // A quarter-turn preserves brightness and horizontal/vertical adjacency.
+    // Work in the saved crop without allocating a second bitmap for rotation.
+    const { data, info } = await pipeline
+      .resize({
+        width: BLANK_ANALYSIS_SIZE,
+        height: BLANK_ANALYSIS_SIZE,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .flatten({ background: '#fff' })
+      .toColourspace('srgb')
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    signal.throwIfAborted();
+    const pixelCount = info.width * info.height;
+    const red = new Uint32Array(256);
+    const green = new Uint32Array(256);
+    const blue = new Uint32Array(256);
+    for (let pixel = 0; pixel < data.length; pixel += info.channels) {
+      red[data[pixel]]++;
+      green[data[pixel + 1]]++;
+      blue[data[pixel + 2]]++;
+    }
+
+    // Estimate the paper color from the bright end of each channel. Checking
+    // channels individually retains colored marks that can be faint in grayscale.
+    const brightPixels = pixelCount * 0.1;
+    const [paperRed, paperGreen, paperBlue] = [red, green, blue].map((histogram) => {
+      let value = 255;
+      let counted = histogram[value];
+      while (counted < brightPixels) counted += histogram[--value];
+      return value;
+    });
+    if (Math.min(paperRed, paperGreen, paperBlue) < MIN_PAPER_LIGHTNESS) return null;
+
+    let isolated = 0;
+    let connected = 0;
+    const contrast = new Uint8Array(pixelCount);
+    for (let i = 0, pixel = 0; i < pixelCount; i++, pixel += info.channels) {
+      const difference = Math.max(
+        Math.abs(paperRed - data[pixel]),
+        Math.abs(paperGreen - data[pixel + 1]),
+        Math.abs(paperBlue - data[pixel + 2]),
+      );
+      contrast[i] = difference;
+      isolated = Math.max(isolated, difference);
+      if (i % info.width !== 0)
+        connected = Math.max(connected, Math.min(difference, contrast[i - 1]));
+      if (i >= info.width)
+        connected = Math.max(connected, Math.min(difference, contrast[i - info.width]));
+    }
+    const level = inkThresholds.findIndex(
+      (threshold) => connected < threshold.connected && isolated < threshold.isolated,
+    );
+    return level < 0 ? null : blankPageSensitivities[level];
+  } catch (error) {
+    signal.throwIfAborted();
+    throw scanDecodeError(error) ?? new AppError(422, 'Could not analyze the scanned page.');
   }
 }
 

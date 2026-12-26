@@ -15,6 +15,22 @@ describe('command failure classification (stubbed process boundary)', () => {
     execute.mockRejectedValue({ code: 9, stderr: 'private scanner address' });
     await expect(command('scanimage', [])).rejects.toMatchObject({ reason: 'failed' });
   });
+  it('classifies local scanimage output exhaustion without leaking paths or assuming CUPS failed locally', async () => {
+    execute.mockRejectedValue({
+      code: 1,
+      stderr: 'scanimage: cannot write /private/work/page-1.png: No space left on device',
+    });
+    await expect(
+      command('scanimage', ['--output-file', '/private/work/page-1.png']),
+    ).rejects.toMatchObject({
+      statusCode: 507,
+      message: 'Server storage is full or its quota was reached. Free space and try again.',
+    });
+    await expect(command('scanimage', ['--all-options'])).rejects.toMatchObject({
+      statusCode: 502,
+    });
+    await expect(command('lp', ['--'])).rejects.toMatchObject({ statusCode: 502 });
+  });
   it('recognizes only the exact empty CUPS destination result without exposing stderr', async () => {
     execute.mockRejectedValue({ code: 1, stderr: 'lpstat: No destinations added.\n' });
     await expect(command('lpstat', ['-h', 'localhost:631', '-v'])).rejects.toMatchObject({

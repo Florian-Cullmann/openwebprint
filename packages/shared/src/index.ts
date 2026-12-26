@@ -3,9 +3,16 @@ export { resolvePrintPages, formatPrintPages } from './print-pages.js';
 
 export const PRINT_COLOR_MODES = ['monochrome', 'color'] as const;
 export const PRINT_SIDES = ['one-sided', 'two-sided-long-edge', 'two-sided-short-edge'] as const;
+export const DEFAULT_PRINT_SCALING = 'fit-to-page';
+export const printScalingSchema = z.enum([DEFAULT_PRINT_SCALING, 'actual-size']);
+export type PrintScaling = z.infer<typeof printScalingSchema>;
+export const ACTUAL_SIZE_UNSUPPORTED =
+  'This printer does not report support for actual size. Choose another printer or scaling option.';
 export const printOptionsSchema = z.object({
   pageRanges: z.string().max(2000).optional(),
   pageParity: z.enum(['all', 'odd', 'even']).optional(),
+  // Omission still parses to a default; legacy saved job JSON can lack this field.
+  scaling: printScalingSchema.default(DEFAULT_PRINT_SCALING).optional(),
   copies: z.number().int().min(1).max(99).default(1),
   color: z.enum(PRINT_COLOR_MODES).default('monochrome'),
   sides: z.enum(PRINT_SIDES).default('one-sided'),
@@ -34,6 +41,17 @@ export const MAX_SCAN_RESOLUTION = 9600;
 export const MAX_SCAN_PIXELS = 80_000_000;
 export const SCAN_SIZE_ERROR =
   'A scanned page exceeds the 80-megapixel limit. Choose a lower resolution or a smaller scan area on the scanner, refresh scanner settings and try again. Cropping after scanning does not reduce acquisition size.';
+export const SCAN_MARGINS_ERROR = 'The skipped edges leave no area to scan. Reduce them.';
+export const SCAN_MARGINS_UNSUPPORTED =
+  'This paper source does not report an adjustable scan area, so its edges cannot be skipped or measured.';
+// Edges skipped at acquisition, in mm, for example to keep a flatbed's dark
+// frame out of every page. Applied by the provider as scan geometry.
+export const MAX_SCAN_MARGIN_MM = 10;
+const scanMarginMm = z.number().min(0).max(MAX_SCAN_MARGIN_MM);
+export const scanMarginsSchema = z
+  .object({ top: scanMarginMm, left: scanMarginMm, right: scanMarginMm, bottom: scanMarginMm })
+  .strict();
+export type ScanMargins = z.infer<typeof scanMarginsSchema>;
 export const FALLBACK_SCAN_RESOLUTIONS = [150, 300, 600];
 export const FALLBACK_SCAN_COLOR_MODES = ['Color', 'Gray'];
 export const scanChoiceSchema = z
@@ -74,6 +92,7 @@ export type DeviceStatus = 'ready' | 'busy' | 'offline' | 'unknown';
 export const JOB_STATUSES = [
   'queued',
   'processing',
+  'awaiting-review',
   'completed',
   'canceled',
   'failed',
@@ -119,6 +138,8 @@ export interface Capabilities {
   colorModes?: PrintOptions['color'][];
   // Undefined means unavailable; an empty array means no supported application sides.
   sides?: PrintOptions['sides'][];
+  // Exact scaling modes advertised by the CUPS queue; legacy fitting is still available.
+  printScaling?: PrintScaling[];
   media: PrintOptions['media'][];
 }
 export interface Device {
@@ -162,16 +183,60 @@ export interface ScanCapabilities {
   // Current source area in mm, explicitly applied by the provider on acquisition.
   // Missing geometry is unknown, never assumed to be A4.
   acquisitionArea?: ScanArea;
+  // True when the provider can also move the scan origin in mm (SANE -l/-t).
+  // Missing means unsupported or unknown.
+  adjustableOrigin?: boolean;
   // Undefined means unknown; [] means no selectable values within application limits.
   resolutions?: ScanResolutions;
   colorModes?: string[];
   defaultResolution?: number;
   defaultColorMode?: string;
 }
+// Duplex-only source names (for example "ADF Duplex") acquire both sides in one pass.
+export function singleSidedFeeder(source?: string) {
+  return (
+    !!source &&
+    /adf|document feeder/i.test(source) &&
+    !/duplex|double.sided|both.sides|two.sided/i.test(source)
+  );
+}
+export const duplexPairingSchema = z.strictObject({
+  reverse: z.boolean(),
+  rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  acceptUnmatched: z.boolean(),
+});
+export type DuplexPairing = z.infer<typeof duplexPairingSchema>;
+
+export function pairDuplexPages<T>(fronts: T[], backs: T[], reverse: boolean) {
+  return Array.from({ length: Math.max(fronts.length, backs.length) }, (_, index) => ({
+    front: fronts.at(index),
+    back: index < backs.length ? backs.at(reverse ? backs.length - 1 - index : index) : undefined,
+  }));
+}
 export interface ScanSources extends ScanCapabilities {
   sources: { name: string; feeder: boolean }[];
   duplex: boolean;
   warning?: string;
+  // Edges skipped at acquisition for this source; absent when none are configured
+  // or when the source cannot skip edges.
+  margins?: ScanMargins;
+}
+// Edges can be skipped, and measured, only where both the area and its origin
+// are adjustable. Otherwise saved edges are kept but not applied.
+export function supportsScanMargins<T extends ScanCapabilities>(
+  capabilities: T,
+): capabilities is T & { acquisitionArea: ScanArea; adjustableOrigin: true } {
+  return !!capabilities.acquisitionArea && capabilities.adjustableOrigin === true;
+}
+// The area left inside the skipped edges; undefined when they leave nothing to scan.
+export function scanAreaWithin(area: ScanArea, margins?: ScanMargins): ScanArea | undefined {
+  if (!margins) return area;
+  const widthMm = area.widthMm - margins.left - margins.right;
+  const heightMm = area.heightMm - margins.top - margins.bottom;
+  return widthMm > 0 && heightMm > 0 ? { widthMm, heightMm } : undefined;
+}
+export function hasScanMargins(margins?: ScanMargins): margins is ScanMargins {
+  return !!margins && Object.values(margins).some((mm) => mm > 0);
 }
 export function supportsScanResolution(resolutions: ScanResolutions, value: number): boolean {
   if (!Number.isFinite(value) || value < 1 || value > MAX_SCAN_RESOLUTION) return false;
@@ -181,7 +246,10 @@ export function supportsScanResolution(resolutions: ScanResolutions, value: numb
   const steps = (value - resolutions.min) / resolutions.step;
   return Math.abs(steps - Math.round(steps)) < 0.00001;
 }
-export function scanSettingsError(capabilities: ScanCapabilities, options: ScanOptions) {
+export function scanSettingsError(
+  capabilities: ScanCapabilities & { margins?: ScanMargins },
+  options: ScanOptions,
+) {
   if (
     !supportsScanResolution(
       capabilities.resolutions ?? FALLBACK_SCAN_RESOLUTIONS,
@@ -191,16 +259,20 @@ export function scanSettingsError(capabilities: ScanCapabilities, options: ScanO
     return capabilities.resolutions === undefined
       ? 'Scanner resolutions are unknown. Choose a fallback resolution (150, 300 or 600 dpi), or retry discovery.'
       : 'The scanner does not support the selected resolution for this paper source.';
-  if (
-    capabilities.acquisitionArea &&
-    scanPixelCount(capabilities.acquisitionArea, options.resolution) > MAX_SCAN_PIXELS
-  )
-    return SCAN_SIZE_ERROR;
+  if (capabilities.acquisitionArea) {
+    const area = scanAreaWithin(capabilities.acquisitionArea, capabilities.margins);
+    if (!area) return SCAN_MARGINS_ERROR;
+    if (scanPixelCount(area, options.resolution) > MAX_SCAN_PIXELS) return SCAN_SIZE_ERROR;
+  }
   if (!(capabilities.colorModes ?? FALLBACK_SCAN_COLOR_MODES).includes(options.color))
     return capabilities.colorModes === undefined
       ? 'Scanner color modes are unknown. Choose Color or Gray, or retry discovery.'
       : 'The scanner does not support the selected color mode for this paper source.';
 }
+export const blankPageSensitivities = ['low', 'standard', 'high'] as const;
+export type BlankPageSensitivity = (typeof blankPageSensitivities)[number];
+export type BlankPageCheck = { id: string; suggestedAt: BlankPageSensitivity | null };
+
 export const scanPagesSchema = z.object({
   revision: z.string().min(1).max(80),
   pages: z
@@ -229,6 +301,20 @@ export const retentionSchema = z
   })
   .strict();
 export type RetentionPolicy = z.infer<typeof retentionSchema>;
+export interface StorageVolume {
+  paths: { path: string; kind: 'data' | 'current-scan' | 'previous-scan' }[];
+  freeBytes: number | null;
+  low: boolean;
+}
+export interface StorageUsage {
+  measuredAt: string;
+  stale: boolean;
+  documentBytes: number;
+  documentsPartial: boolean;
+  volumesPartial: boolean;
+  volumes: StorageVolume[];
+}
+export type StorageAvailability = 'available' | 'low' | 'unavailable';
 export interface RetentionImpact {
   scans: number;
   prints: number;
@@ -253,7 +339,12 @@ export interface Job {
   expiresAt?: string;
   pages?: ScanPage[];
   scanRevision?: string;
-  recovery?: { revision: string; pageNumbers: number[]; expiresAt: string };
+  recovery?: {
+    revision: string;
+    pageNumbers: number[];
+    expiresAt: string;
+    manualDuplex?: { frontCount: number; pageIds: string[]; scanningBacks: boolean };
+  };
 }
 export type JobFilter = 'all' | 'active' | 'completed';
 export interface JobPage {

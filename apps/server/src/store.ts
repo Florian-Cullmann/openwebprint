@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
+  DEFAULT_PRINT_SCALING,
   DEFAULT_RETENTION,
   publicMessageParts,
   publicMessageText,
@@ -35,12 +36,16 @@ export interface StoredJob extends Job {
     baseRevision?: string;
     directory: string;
     pages: (StoredScanPage & { number: number })[];
-    error: string;
+    error?: string;
+    manualDuplex?: { frontCount: number; deviceAddress: string; frontError?: string };
   };
   externalId?: string;
   filePath?: string;
   previewPath?: string;
 }
+const hasDocumentReference = `(json_extract(data, '$.filePath') IS NOT NULL
+  OR json_extract(data, '$.scanRecovery') IS NOT NULL)`;
+
 export class Store {
   readonly db: DatabaseSync;
   constructor(readonly directory: string) {
@@ -55,6 +60,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, mode TEXT NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, mode TEXT NOT NULL, created TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_history ON jobs (mode, created DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS jobs_document_usage ON jobs (mode, created DESC, id DESC)
+        WHERE ${hasDocumentReference};
       CREATE INDEX IF NOT EXISTS jobs_kind_history ON jobs (mode, json_extract(data, '$.kind'), created DESC, id DESC);
       `);
     this.migrateUsers();
@@ -127,6 +134,15 @@ export class Store {
       .prepare('SELECT data FROM jobs WHERE mode=? ORDER BY created DESC')
       .all(mode)
       .map((r) => JSON.parse(String(r.data)));
+  }
+  documentJobs(mode: Mode, limit: number): StoredJob[] {
+    return this.db
+      .prepare(
+        `SELECT data FROM jobs WHERE mode=? AND ${hasDocumentReference}
+        ORDER BY created DESC, id DESC LIMIT ?`,
+      )
+      .all(mode, limit)
+      .map((row) => JSON.parse(String(row.data)));
   }
   private jobWhere(
     mode: Mode,
@@ -239,8 +255,17 @@ export function publicJob(
     job.recovery = {
       revision: _scanRecovery.revision,
       pageNumbers: _scanRecovery.pages.map((page) => page.number),
+      ...(_scanRecovery.manualDuplex && {
+        manualDuplex: {
+          frontCount: _scanRecovery.manualDuplex.frontCount,
+          scanningBacks: !!_scanWorkPath && dirname(_scanWorkPath) === _scanRecovery.directory,
+          pageIds: _scanRecovery.pages.map((page) => page.id),
+        },
+      }),
       expiresAt: new Date(expiry(job, policy)).toISOString(),
     };
+  if (job.kind === 'print' && 'copies' in job.options && job.options.scaling === undefined)
+    job.options = { ...job.options, scaling: DEFAULT_PRINT_SCALING };
   if (job.hasFile) job.expiresAt = new Date(expiry(job, policy)).toISOString();
   if (job.kind === 'scan' && job.hasFile) {
     job.pages = storedScanPages({ ...job, scanPages: _scanPages, previewPath: _previewPath }).map(

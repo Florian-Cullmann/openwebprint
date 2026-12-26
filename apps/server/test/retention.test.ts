@@ -115,6 +115,8 @@ it('requires confirmation before a shorter policy affects existing documents and
   f = await fixture({ users: false });
   const scan = await retained('scan');
   const print = await retained('print');
+  const liveJobUrl = `/api/jobs/${scan.id}?requireFile=1`;
+  expect((await f.app.inject(liveJobUrl)).statusCode).toBe(200);
   vi.setSystemTime(START + 3 * DAY);
   const policy = { scanDays: 2, printDays: 1 };
   const preview = await f.app.inject({
@@ -127,7 +129,9 @@ it('requires confirmation before a shorter policy affects existing documents and
   expect((await change(policy)).statusCode).toBe(409);
   expect((await f.app.inject('/api/retention')).json()).toEqual({ scanDays: 7, printDays: 7 });
   expect((await change(policy, true)).statusCode).toBe(200);
+  expect((await f.app.inject(`/api/jobs/${scan.id}`)).json().hasFile).toBe(true);
   for (const url of [
+    liveJobUrl,
     `/api/jobs/${scan.id}/pdf`,
     `/api/jobs/${scan.id}/preview`,
     `/api/jobs/${print.id}/document`,

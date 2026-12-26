@@ -36,6 +36,7 @@ import { Brand } from './Brand';
 import { SetupScreen } from './SetupScreen';
 import { HardwareDiagnostics } from './HardwareDiagnostics';
 import { StorageSettings } from './StorageSettings';
+import { StorageUsage } from './StorageUsage';
 import { RetentionSettings } from './RetentionSettings';
 import { JobPreviewDialog } from './JobPreviewDialog';
 import { JobHistory } from './JobHistory';
@@ -47,7 +48,7 @@ import { UsersSettings } from './UsersSettings';
 import { api, post } from './api';
 import { AuthScreen } from './AuthScreen';
 import { DeviceDialog } from './DeviceDialog';
-import { PrintDialog } from './PrintDialog';
+import { PrintDialog, printScalingLabels } from './PrintDialog';
 import { ScanDialog } from './ScanDialog';
 import { DeviceBadge, DeviceIcon, Empty, JobBadge, Modal, Spinner } from './ui';
 import s from './App.module.css';
@@ -95,6 +96,7 @@ export function App() {
   const [query, setQuery] = useState('');
   const [jobFilter, setJobFilter] = useState<JobFilter>('all');
   const [historyRevision, setHistoryRevision] = useState(0);
+  const [folderRevision, setFolderRevision] = useState(0);
   const [scanLayout, setScanLayout] = useState<'grid' | 'list'>(() =>
     readPreference('owp-scan-layout') === 'list' ? 'list' : 'grid',
   );
@@ -732,7 +734,10 @@ export function App() {
                                       )}
                                       <button
                                         className={s.iconButton}
-                                        disabled={!completed.has(job.status)}
+                                        disabled={
+                                          !completed.has(job.status) &&
+                                          job.status !== 'awaiting-review'
+                                        }
                                         aria-label={t('Delete scan: {value1}', {
                                           value1: displayJobTitle(job),
                                         })}
@@ -807,7 +812,11 @@ export function App() {
                       <SettingsCard icon={<Bell size={20} />} title={t('Job notifications')}>
                         <NotificationSettings notifications={notifications} />
                       </SettingsCard>
-                      <StorageSettings demo={demo} />
+                      <StorageSettings
+                        demo={demo}
+                        changed={() => setFolderRevision((revision) => revision + 1)}
+                      />
+                      <StorageUsage folderRevision={folderRevision} />
                       <RetentionSettings />
                       <SettingsCard
                         icon={<ShieldCheck size={20} />}
@@ -1151,7 +1160,7 @@ function JobList({
                       {job.mode === 'demo' ? t('Demo · ') : ''}
                       {job.kind === 'print' ? t('Print job') : t('Scan')}
                       {job.kind === 'print' && 'copies' in job.options
-                        ? ` · ${plural('{count} Copy', '{count} Copies', job.options.copies)}`
+                        ? ` · ${plural('{count} Copy', '{count} Copies', job.options.copies)} · ${t(printScalingLabels[job.options.scaling ?? 'fit-to-page'])}`
                         : ''}
                       {scanList && !job.hasFile
                         ? job.status === 'completed'
@@ -1201,19 +1210,22 @@ function JobList({
                       <ArrowDownToLine size={17} />
                     </a>
                   )}
-                  {remove && (completed.has(job.status) || job.status === 'unknown') && (
-                    <button
-                      className={s.iconButton}
-                      disabled={busy}
-                      aria-label={t('Delete {value1}: {value2}', {
-                        value1: t(scanList ? 'scan' : 'job'),
-                        value2: displayJobTitle(job),
-                      })}
-                      onClick={() => remove(job)}
-                    >
-                      <Trash2 size={16} />
-                    </button>
-                  )}
+                  {remove &&
+                    (completed.has(job.status) ||
+                      job.status === 'awaiting-review' ||
+                      job.status === 'unknown') && (
+                      <button
+                        className={s.iconButton}
+                        disabled={busy}
+                        aria-label={t('Delete {value1}: {value2}', {
+                          value1: t(scanList ? 'scan' : 'job'),
+                          value2: displayJobTitle(job),
+                        })}
+                        onClick={() => remove(job)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    )}
                 </div>
               </td>
             </tr>

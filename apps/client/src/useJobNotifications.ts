@@ -5,7 +5,7 @@ import { api, ApiError } from './api';
 
 type Availability = NotificationPermission | 'unsupported' | 'insecure' | 'unavailable';
 const resetKey = 'owp-notifications-reset';
-const terminal = new Set(['completed', 'failed', 'canceled', 'unknown']);
+const terminal = new Set(['completed', 'failed', 'canceled', 'unknown', 'awaiting-review']);
 function availability(): Availability {
   if (!window.isSecureContext) return 'insecure';
   return 'Notification' in window ? Notification.permission : 'unsupported';
@@ -20,6 +20,7 @@ function readPreference(key: string) {
 export function jobNotificationText(job: Job) {
   const kind = job.kind === 'print' ? 'Print' : 'Scan';
   const prefix = job.mode === 'demo' ? 'Demo: ' : '';
+  if (job.status === 'awaiting-review') return prefix + 'Two-sided scan ready to review.';
   const outcome =
     job.status === 'unknown'
       ? `${kind} outcome unknown. Check Jobs${job.kind === 'print' ? ' and the printer' : ''}.`

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 
 // The release workflow builds on each target OS/architecture. Native sharp/libvips
 // dependencies must be installed for that target, never copied from another OS.
-export const nodeVersion = '24.22.1';
+export const nodeVersion = '24.22.3';
 const root = resolve(import.meta.dirname, '..');
 const output = resolve(process.env.OWP_PACKAGE_DIR || join(root, '.local', 'packages'));
 const version =

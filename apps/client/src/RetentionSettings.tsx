@@ -49,7 +49,7 @@ export function RetentionSettings() {
     void save();
   }
   return (
-    <section className={s.settingsCard}>
+    <section className={s.settingsCard} id="document-retention">
       <div className={s.settingsTitle}>
         <Clock size={20} />
         <h2>{t('Document retention')}</h2>

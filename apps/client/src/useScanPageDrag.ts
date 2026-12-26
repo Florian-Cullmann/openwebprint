@@ -92,7 +92,7 @@ export function useScanPageDrag(
       saving.current ||
       e.button !== 0 ||
       e.pointerType === 'touch' ||
-      (e.target as Element).closest('button, a, input, select')
+      (e.target as Element).closest('button, a, input, select, label')
     )
       return;
     e.preventDefault();

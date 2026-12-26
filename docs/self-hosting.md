@@ -82,7 +82,30 @@ For Docker, export those two variables or put them in the root `.env`; Compose f
 - Original uploads are normalized to private PDFs. Print PDFs follow the instance retention policy (**7 days** by default), including unconfirmed submissions, or are removed when you delete the job. Draft previews are processed in memory and create no jobs or stored documents. CUPS has its own spool/history policy; the bundled configuration disables retained job files.
 - Real scan storage defaults to `DATA_DIR/scans`. Choose an absolute server path during setup or change it under **Settings → General**. The app creates the folder and checks write access. Existing scans remain in their original location. Demo scans always use temporary instance storage.
 - In Docker, paths refer to the container. `/data/scans` is covered by the named data volume. For another location, configure a bind mount and grant the `node` user write access; entering a host path alone does not mount it. Back up any external scan folders as well as `DATA_DIR`.
+- **Settings → General → Storage usage** reports filesystem space available to the server user, grouping folders on the same filesystem. It covers application data, the current scan folder, and previous folders still referenced by retained scans. The separate document estimate counts referenced PDFs, original page images, previews, and recoverable pages, not database files, temporary files, thumbnails, or the CUPS spool. Measurements are cached for one minute and marked partial if files cannot be read or the sample reaches 1,000 document jobs per mode, 4,000 file paths, or 64 folders. Scan and print dialogs warn below 512 MiB of free space; this is advisory, not a guarantee that a job will fit or that quota and remote spool space are sufficient.
 - Set separate scan and print PDF retention periods under **Settings → General → Document retention**. Both default to **7 days** on new and upgraded instances and accept **1–3650 whole days**; indefinite retention is not offered. Periods run from job creation, including for existing documents. Editing, cropping, reordering, appending pages, downloading, or polling a job does not reset its clock. Document and scan details show the effective expiry in your local time.
 - Cleanup runs at startup and hourly in both modes, removing managed page images, previews, PDFs, and obsolete scan revisions from their original folders, including external scan folders. It waits for active scans/edits and queued/processing print jobs; unconfirmed print submissions can expire when no local operation is using them. Records remain after file expiry. A shorter policy requires confirmation if existing documents become eligible for deletion. Extending retention preserves files that have not yet been removed; it cannot restore deleted files. Delete a job to remove its files earlier. Click a document title in Jobs to reopen its preview. Older print jobs may have no retained document.
-- Back up `DATA_DIR` and your CUPS configuration while the app is stopped. For Docker, back up the named volumes. Keep backups private; scans and personal metadata are not encrypted at rest.
 - Multiple users are supported, all with the same administrator permissions. To reset access, stop the server and run `node --env-file-if-exists=.env scripts/reset-access.mjs --confirm`. This removes all users and sessions, preserving devices/documents. Restart to use the instance without signing in, then add users again in Settings. With Docker, stop the service first, then run `docker compose --profile demo run --rm --entrypoint node demo scripts/reset-access.mjs --confirm` (replace `demo` with `hardware` as appropriate).
+
+### Manual backups for Docker and source deployments
+
+The [native backup command](installation.md#offline-backup-and-restore) is for releases managed by the native launcher, not Docker or checkout-based deployments.
+
+1. Stop all writers. For Compose, stop the relevant service (for example, `docker compose --profile demo stop demo`; use `hardware` for the other profile). Do not use `down -v`, which removes the named volumes.
+2. Copy the complete data directory or named data volume **as a set**, including any SQLite WAL files. Include all external scan folders with retained scans, not just the current setting. Record their server/container paths, the exact image tag or digest (or source version), and deployment settings such as Compose overrides, `.env`, mounts, and CUPS queue configuration. Do not copy a live SQLite file on its own or restore a CUPS spool with pending print jobs.
+3. Keep the backup private and record checksums for the archived files. Verify a copy in empty staging storage before replacing or pointing a deployment at it. Use the same application version and preserve the original server/container paths for the data and scan mounts: persisted job records refer to them by absolute path. Restore data and settings with private permissions and ownership appropriate for the app user (`node` in Docker).
+4. With the new deployment still stopped, verify SQLite integrity, then remove old sessions and detach old print queue IDs in **the restored copy**, not the source. For the current schema, use the SQLite CLI with the restored volume accessible:
+
+   ```sh
+   db=/path/to/restored/data/openwebprint.sqlite
+   test "$(sqlite3 -batch -bail -readonly "$db" 'PRAGMA integrity_check;')" = ok || exit 1
+   sqlite3 -batch -bail "$db" <<'SQL'
+   BEGIN IMMEDIATE;
+   DELETE FROM sessions;
+   UPDATE jobs SET data = json_remove(data, '$.externalId')
+   WHERE json_type(data, '$.externalId') IS NOT NULL;
+   COMMIT;
+   SQL
+   ```
+
+5. Start the matching version on the restored storage. Sign in again and check a saved document from both default and external storage before relying on the backup. Check the original queue separately for already submitted jobs. The app does not automatically retry those jobs.

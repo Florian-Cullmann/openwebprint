@@ -34,11 +34,19 @@ Choose **Print** in a saved scan or retained document preview to select a printe
 
 Print all pages by default, or choose **Custom range** (for example, `1-3, 7`) and optionally filter to odd or even original page numbers. The filter applies within the range; overlapping entries print once in document order. The summary lists the pages per copy before submission. Both the browser and server reject invalid, out-of-bounds, or empty selections. The preview shows the full source document; the retained print PDF contains only the submitted pages. Duplex pairs consecutive selected pages without gaps for skipped pages, leaving a blank back for an unpaired final page. Odd/even filtering is not a manual duplex workflow. See [page selection](images/print-page-selection.png).
 
+**Scaling** defaults to **Fit to page**. Choose **Actual size (100%)** to request the PDF's original dimensions without fitting it to the selected stock. PNG and JPEG uploads need usable physical resolution metadata (DPI); if the image has none, use a PDF with the intended dimensions or choose Fit to page. Actual size is unavailable when the CUPS queue does not advertise it. Content outside the printable area may be clipped even if it fits on the sheet. The document preview does not show the final sheet layout or printer margins.
+
+Jobs show the scaling used for that submission. When reprinting a retained document, scaling applies to the saved PDF, not the original upload. For example, a PNG first printed with Fit to page was already placed on an A4 PDF; upload the original image with Actual size to use its original dimensions.
+
 Single-sided, long-edge duplex, and short-edge duplex are offered only when the printer advertises support. A4, A5, and Letter are available only when supported by its CUPS queue. If sides or paper capabilities cannot be retrieved, printing is blocked instead of guessing. See [printer setup](hardware.md#printers).
 
 ## Scanning and editing
 
 Review, crop, rotate, reorder, or remove scanned pages, download or print the PDF, or scan another page. A scan must keep at least one page; delete the scan from Scans to remove the entire document. The sample document is clearly marked as simulated; hardware mode uses the actual scanner output. See the multi-page editor with bounded thumbnails on [desktop](images/scan-thumbnails.png) and [mobile](images/scan-thumbnails-mobile.png).
+
+On a multi-page scan, choose **Check for blank pages**. The server checks the saved crop and rotation on this instance. You can cancel while it works. Higher **Sensitivity** suggests more pages. Open **Preview** to inspect a suggestion at full resolution, select the pages to remove, then confirm **Remove selected pages**. At least one page must stay. The suggestions clear after a page edit or append.
+
+The check uses a reduced-size image. Very faint text or tiny marks can be missed, especially at high sensitivity. Paper texture, borders and scanner shadows can also keep an empty page from being suggested.
 
 Use the **Download** button and its arrow to choose **PNG**, **JPEG**, or **PDF**. PNG and JPEG export one selected page with its saved crop and rotation at full resolution; choose the page in the dropdown for multi-page scans. PNG is lossless and preserves transparency. JPEG uses a white background and a fixed 90% quality. PDF downloads the entire document. Image filenames contain the scan ID and current page number. Exports leave the original scan and PDF unchanged and follow the same access and expiry rules. See the download choices on [desktop](images/scan-download.png) and [mobile](images/scan-download-mobile.png).
 
@@ -48,13 +56,20 @@ Closing the scan dialog leaves acquisition running; choose **Cancel scan** to st
 
 If a scan submission cannot be confirmed (for example, the connection drops after the server accepts it), scanning may already have started. The dialog blocks further acquisitions and edits. Close it and check **Jobs** and the scanner before starting again or reopening the saved scan to add pages. Retrying can scan or append pages twice. Definite validation rejections still allow you to correct settings and submit again.
 
+### Scan both sides with a single-sided feeder
+
+1. Select the single-sided feeder under **Paper source** and enable **Manual two-sided scan**. Load the fronts according to the feeder marking and choose **Scan fronts**. The sheet limit shown reserves enough room for both sides within the 100-page document limit.
+2. Turn the whole stack over and reload it so the feeder scans the backs. Choose **Scan backs**. You can close the dialog and reopen the draft from **Scans** or **Jobs**, including after a server restart. The draft expires at the date shown.
+3. In **Review page pairs**, step through the sheets. The numbers next to each image show its position in that pass. Choose the back-side order and clockwise rotation to match the originals. If the counts differ, inspect the unpaired pages and explicitly choose to keep them, or discard the backs and scan that pass again.
+4. Choose **Save page pairs** to create the PDF or append the reviewed pages to the existing scan. **Discard draft** removes both passes. If the back pass fails or is canceled, the front pass remains available. A failed pass can also offer complete pages acquired before the failure.
+
 ## Export selected scans
 
 In **Scans**, use the small checkbox at the top-left of a preview to select saved PDFs. The export toolbar appears only once at least one scan is selected; choose **Download ZIP** to hand over those documents together. Clearing the last selection hides the toolbar again. Selection stays across history pages and Grid/List views; review or remove off-page selections before downloading. The limit is 50 PDFs totaling 100 MiB. Changed, expired or missing scans stop the export with an explanation rather than being silently skipped. Clear the selection to start over; leaving Scans or changing mode clears it too. Downloads can be canceled and expire after two minutes (or earlier when a source expires), so use smaller batches on slow connections. Source documents and their retention dates stay unchanged. This exports PDFs as separate ZIP entries; it is not an instance backup.
 
 ## History and previews
 
-Jobs distinguish queued, processing, completed, canceled, failed, and unknown outcomes. Cancel active prints or scans; delete completed records and their files when no longer needed. Jobs submitted outside openwebprint are not imported. Removing a device leaves its CUPS queue intact.
+Jobs distinguish queued, processing, awaiting review, completed, canceled, failed, and unknown outcomes. Cancel active prints or scans; delete completed records and their files when no longer needed. Jobs submitted outside openwebprint are not imported. Removing a device leaves its CUPS queue intact.
 
 - Scan gallery and editor thumbnails fit within **512 × 512 pixels**, without enlarging small pages. Editor images load on demand; cropping still uses original pixels and PDF exports retain their resolution and physical size. Thumbnails are cached on disk in private `DATA_DIR/files/<job-id>.thumbnails` folders, one current crop/rotation variant per requested page. Unchanged pages keep their cached images across reordering and appended scans; obsolete variants are removed after saved edits and at startup. Deletion, expiry, and demo removal also remove these caches. Image responses use `Cache-Control: no-store`, like other private API responses.
 
