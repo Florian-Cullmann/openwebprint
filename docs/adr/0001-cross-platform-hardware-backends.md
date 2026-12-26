@@ -1,7 +1,7 @@
 # ADR 0001: Cross-platform print and scan backends
 
 - Status: milestone 1 implemented; engine choices for later milestones are **proposed** until the spikes below pass on real hardware.
-- Update: the first Windows backends use the Windows PowerShell built into the OS (spooler and WIA automation) instead of the .NET sidecar below, so users install nothing extra. They are experimental and flatbed only. NAPS2 remains the option for TWAIN, eSCL, feeders and duplex.
+- Update: the first Windows backends use the Windows PowerShell built into the OS (spooler and WIA automation) instead of the .NET sidecar below, so users install nothing extra. They are experimental and flatbed only; see the compatibility table in `docs/hardware.md`. NAPS2 remains the option for TWAIN, eSCL, feeders and duplex.
 - Related: [upstream issue #14](https://github.com/Florian-Cullmann/openwebprint/issues/14) (Windows support). Its constraints apply: keep the `Provider` interface, no WSL, Docker, Electron or system Node.js, and no unnecessary administrator rights.
 
 ## Context
@@ -104,7 +104,7 @@ Linux and macOS archives and Docker are unchanged. Windows: per-user portable zi
 
 ## Risks
 
-- No physical hardware has been used for this work.
+- Physical evidence is a single user report (Windows, Canon MG4200, printing and flatbed scanning).
 - Vendor drivers can hang or show windows; process isolation limits but does not remove this.
 - The sidecar makes packages larger and adds a second toolchain.
 - Windows job completion will often stay unconfirmed.

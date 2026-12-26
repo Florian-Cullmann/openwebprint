@@ -222,7 +222,7 @@ export function PrintDialog({
               ? t('Please check the submission')
               : demo
                 ? t('Demo job submitted.')
-                : t('Your job has been sent to CUPS.')}
+                : t('Your job has been sent to the print system.')}
           </h3>
           <p>{sent.error ? jobError(sent) : t('Track its status on the Jobs page.')}</p>
           <button className={s.primary} onClick={close}>
@@ -518,12 +518,12 @@ export function PrintDialog({
               )}
               {device && !device.capabilities && (
                 <p className={s.error}>
-                  {t('Print options are unavailable. Check the CUPS connection.')}
+                  {t('Print options are unavailable. Check the printer connection.')}
                 </p>
               )}
               {device?.capabilities && !supportedColorModes && (
                 <p className={s.error}>
-                  {t('Print color modes are unavailable. Check the CUPS connection.')}
+                  {t('Print color modes are unavailable. Check the printer connection.')}
                 </p>
               )}
               {supportedColorModes?.length === 0 && (
@@ -533,7 +533,7 @@ export function PrintDialog({
               )}
               {device?.capabilities && !supportedSides && (
                 <p className={s.error}>
-                  {t('Print sides are unavailable. Check the CUPS connection.')}
+                  {t('Print sides are unavailable. Check the printer connection.')}
                 </p>
               )}
               {supportedSides?.length === 0 && (

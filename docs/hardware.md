@@ -21,6 +21,16 @@ For example, the upstream sane-airscan compatibility list includes Brother MFC-L
 
 The Docker image includes the open-source `printer-driver-brlaser` package for some older monochrome Brother models. It is **not** automatically selected: automatic creation uses the CUPS `everywhere` model. For legacy devices, configure a queue with an installed suitable driver outside the app, then import it. Vendor Brother `brscan` packages are not bundled; install them on a native host only if your particular model needs them and you accept their licensing. Driverless devices need none of these packages.
 
+## Compatibility
+
+| System                 | Printing         | Scanning          | Evidence                                                                                                                                |
+| ---------------------- | ---------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux                  | CUPS             | SANE              | Automated tests and virtual devices; see the validation notes below                                                                     |
+| macOS                  | CUPS             | SANE              | No new hardware check since the backend split                                                                                           |
+| Windows (experimental) | Installed queues | WIA, flatbed only | One user report: Canon MG4200 series over the network, printing and flatbed scan working. Windows version and architecture not recorded |
+
+One working device does not establish compatibility with others. Android and iOS are browser clients only.
+
 ## Hardware validation
 
 Brother DCP-L2620DW: real Bonjour discovery and printing were confirmed during development, including a user-observed printed page. SANE successfully queried its eSCL scan options over both HTTP and HTTPS. Physical page scanning has not yet been confirmed for this model. These observations do not certify other models or firmware versions.
@@ -87,7 +97,7 @@ For USB devices, the host must expose them through a working CUPS/SANE installat
 
 ## Docker networking
 
-Supported deployment hosts are Linux and macOS. Windows printing and flatbed scanning are **experimental**, from a source checkout only, and not yet verified on hardware. Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
+Supported deployment hosts are Linux and macOS. Windows printing and flatbed scanning are **experimental**, from a source checkout only, with one user report on real hardware (see [compatibility](#compatibility)). Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 On **macOS**, first enable **Docker** under **System Settings → Privacy & Security → Local Network**. Without this permission, Docker Desktop cannot connect to LAN printers even if the Mac itself can reach them. See [Docker's troubleshooting guide](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/#containers-cant-reach-devices-on-my-local-network). The permission takes effect without restarting Docker.
 

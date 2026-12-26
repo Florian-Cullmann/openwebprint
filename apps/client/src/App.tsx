@@ -576,7 +576,7 @@ export function App() {
                 )}
                 <p className={s.footnote}>
                   {t(
-                    'Printer status is reported by CUPS and does not confirm physical connectivity. Scanners are contacted when a scan starts.',
+                    'Printer status is reported by the print system and does not confirm physical connectivity. Scanners are contacted when a scan starts.',
                   )}
                 </p>
               </>
@@ -629,7 +629,7 @@ export function App() {
                 </JobHistory>
                 <p className={s.footnote}>
                   {t(
-                    'Unknown status means the result could not be confirmed. Check CUPS before printing again.',
+                    'Unknown status means the result could not be confirmed. Check the printer and its queue before printing again.',
                   )}
                 </p>
               </>
@@ -791,7 +791,7 @@ export function App() {
                                 'Devices, print jobs and scan samples are simulated. No real hardware is contacted.',
                               )
                             : t(
-                                'Devices are accessed through CUPS and SANE. Status and errors come from actual operations.',
+                                'Devices are accessed through the server’s printing and scanning system. Status and errors come from actual operations.',
                               )}
                         </p>
                         <p>
@@ -820,7 +820,7 @@ export function App() {
                         </p>
                         <p>
                           {t(
-                            'CUPS has its own spool and retention rules. Use HTTPS and secure cookies for network access.',
+                            'The print system has its own spool and retention rules. Use HTTPS and secure cookies for network access.',
                           )}
                         </p>
                         <a
@@ -848,9 +848,7 @@ export function App() {
                           <Github size={17} />
                           {t('View repository')}
                         </a>
-                        <span className={s.small}>
-                          {t('Version 0.1.0 · React + Fastify + CUPS + SANE')}
-                        </span>
+                        <span className={s.small}>{t('Version 0.1.0 · React + Fastify')}</span>
                       </SettingsCard>
                     </>
                   )}
@@ -889,12 +887,12 @@ export function App() {
                       <SettingsCard icon={<Printer size={20} />} title={t('Printers and scanners')}>
                         <p>
                           {t(
-                            'Compatible printers connect to CUPS through IPP Everywhere / AirPrint. Scanners connect through SANE, including eSCL or WSD via sane-airscan where supported by the model.',
+                            'Linux and macOS use CUPS for printing and SANE for scanning. Windows uses installed printers and WIA scanners (experimental, flatbed only).',
                           )}
                         </p>
                         <p>
                           {t(
-                            'Older models need a suitable CUPS/SANE driver on the host. Import existing queues using',
+                            'Older models need a suitable driver on the server. On Linux and macOS, import existing queues using',
                           )}{' '}
                           <code>cups://NAME</code>{' '}
                           {t(
@@ -986,10 +984,10 @@ export function App() {
             <p>
               {deleting.device
                 ? t(
-                    'The device will be removed from openwebprint. Its CUPS queue and configuration will remain.',
+                    'The device will be removed from openwebprint. Its system queue and configuration will remain.',
                   )
                 : t(
-                    'The record and any stored scan files will be deleted. Unconfirmed print jobs may still be active in CUPS. Check the queue; deleting a record does not cancel printing.',
+                    'The record and any stored scan files will be deleted. Unconfirmed print jobs may still be active in the print queue. Check the queue; deleting a record does not cancel printing.',
                   )}
             </p>
             <div className={s.modalActions}>

@@ -98,11 +98,11 @@ export const publicMessages = {
   this_printer_is_offline_check_its_connection_or_select:
     'This printer is offline. Check its connection or select another printer.',
   unable_to_retrieve_print_options_check_the_cups_connection:
-    'Unable to retrieve print options. Check the CUPS connection.',
+    'Unable to retrieve print options. Check the printer connection.',
   unable_to_retrieve_supported_print_sides_check_the_cups:
-    'Unable to retrieve supported print sides. Check the CUPS connection.',
+    'Unable to retrieve supported print sides. Check the printer connection.',
   unable_to_retrieve_supported_print_color_modes_check_the:
-    'Unable to retrieve supported print color modes. Check the CUPS connection.',
+    'Unable to retrieve supported print color modes. Check the printer connection.',
   this_device_does_not_support_the_selected_print_options:
     'This device does not support the selected print options.',
   the_selected_device_is_not_a_scanner: 'The selected device is not a scanner.',
@@ -127,7 +127,7 @@ export const publicMessages = {
   job_not_found: 'Job not found.',
   this_scan_operation_cannot_be_canceled: 'This scan operation cannot be canceled.',
   this_job_cannot_be_canceled_check_unconfirmed_submissions_directly:
-    'This job cannot be canceled. Check unconfirmed submissions directly in CUPS.',
+    'This job cannot be canceled. Check unconfirmed submissions directly in the print queue.',
   active_jobs_cannot_be_deleted: 'Active jobs cannot be deleted.',
   another_setup_operation_is_in_progress: 'Another setup operation is in progress.',
   setup_is_changing_please_try_again: 'Setup is changing. Please try again.',
