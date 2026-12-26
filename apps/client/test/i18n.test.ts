@@ -128,4 +128,23 @@ describe('stable public error contract', () => {
       publicErrorBody('scanimage is not installed. Check the hardware configuration.').params,
     ).toEqual({ value1: 'scanimage' });
   });
+  it('uses printer-service wording for cross-platform printer errors', () => {
+    const messages = [
+      publicErrorBody('The printer service did not return a valid response.').error,
+      publicErrorBody('Invalid printer queue name.').error,
+      publicErrorBody(
+        'The printer service did not return a job ID. Check the printer queue before printing again.',
+      ).error,
+      publicErrorBody('Unable to retrieve supported print color modes. Check the printer connection.')
+        .error,
+    ];
+    expect(messages.every((message) => !message.includes('CUPS'))).toBe(true);
+
+    setLanguage('de');
+    expect(serverMessage('Print job status is currently unavailable.')).toBe(
+      'Druckauftragsstatus derzeit nicht verfügbar.',
+    );
+    setLanguage('pt-BR');
+    expect(t('Printer queue is unreachable.')).toBe('A fila da impressora está inacessível.');
+  });
 });

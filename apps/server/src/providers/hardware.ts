@@ -50,7 +50,7 @@ export function cupsIpp(server: string): IppRequest {
         { 'operation-attributes-tag': { 'requesting-user-name': 'openwebprint', ...attributes } },
         (error: Error | null, response: { statusCode: string; [key: string]: unknown }) => {
           if (error || !response?.statusCode?.startsWith('successful')) {
-            reject(new AppError(502, 'CUPS did not return a valid IPP response.'));
+            reject(new AppError(502, 'The printer service did not return a valid response.'));
             return;
           }
           resolve(
@@ -64,7 +64,7 @@ export function cupsIpp(server: string): IppRequest {
 }
 const queuePattern = /^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,126}$/;
 export function validateQueue(queue: string) {
-  if (!queuePattern.test(queue)) throw new AppError(400, 'Invalid CUPS queue name.');
+  if (!queuePattern.test(queue)) throw new AppError(400, 'Invalid printer queue name.');
   return queue;
 }
 export function validatePrinterUri(value: string) {
@@ -313,7 +313,7 @@ export class HardwareProvider implements Provider {
       if (!caps?.colorModes?.length || !caps.sides?.length || !caps.media.length) {
         if (!existingQueue) await this.cups('lpadmin', ['-x', queue]);
         if (!caps)
-          throw new AppError(502, 'Unable to retrieve print options. Check the CUPS connection.');
+          throw new AppError(502, 'Unable to retrieve print options. Check the printer connection.');
         throw new AppError(
           422,
           'The new printer must support a color mode, sides option and paper size used by this app.',
@@ -354,7 +354,7 @@ export class HardwareProvider implements Provider {
               : state === 3
                 ? 'ready'
                 : 'unknown',
-        detail: reasons && reasons !== 'none' ? reasons : 'CUPS queue status',
+        detail: reasons && reasons !== 'none' ? reasons : 'Printer queue status',
         capabilities: {
           color: colorModes?.includes('color') ?? false,
           colorModes,
@@ -371,7 +371,7 @@ export class HardwareProvider implements Provider {
         ...device,
         status: 'unknown',
         capabilities: undefined,
-        detail: 'CUPS queue is unreachable.',
+        detail: 'Printer queue is unreachable.',
       };
     }
   }
@@ -411,7 +411,7 @@ export class HardwareProvider implements Provider {
     if (!match || match[1] !== queue)
       throw new AppError(
         502,
-        'CUPS did not return a job ID. Check the queue before printing again.',
+        'The printer service did not return a job ID. Check the printer queue before printing again.',
       );
     return match[2];
   }
@@ -423,12 +423,15 @@ export class HardwareProvider implements Provider {
       const state = states[String(attrs['job-state'])] ?? 'unknown';
       return {
         status: state,
-        error: state === 'failed' ? 'CUPS aborted this job. Check the CUPS logs.' : undefined,
+        error:
+          state === 'failed'
+            ? 'The print service reported that this job failed. Check printer status and server logs.'
+            : undefined,
       };
     } catch {
       return {
         status: 'unknown' as const,
-        error: 'CUPS job status is currently unavailable.',
+        error: 'Print job status is currently unavailable.',
       };
     }
   }
