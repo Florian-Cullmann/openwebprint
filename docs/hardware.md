@@ -87,7 +87,7 @@ For USB devices, the host must expose them through a working CUPS/SANE installat
 
 ## Docker networking
 
-Supported deployment hosts are Linux and macOS. Windows is currently unsupported, including Docker Desktop deployments; complete Windows installation and hardware support are tracked in [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
+Supported deployment hosts are Linux and macOS. Windows printing and flatbed scanning are **experimental**, from a source checkout only, and not yet verified on hardware. Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 On **macOS**, first enable **Docker** under **System Settings → Privacy & Security → Local Network**. Without this permission, Docker Desktop cannot connect to LAN printers even if the Mac itself can reach them. See [Docker's troubleshooting guide](https://docs.docker.com/desktop/troubleshoot-and-support/troubleshoot/topics/#containers-cant-reach-devices-on-my-local-network). The permission takes effect without restarting Docker.
 

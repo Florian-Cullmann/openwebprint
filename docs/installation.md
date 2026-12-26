@@ -6,7 +6,7 @@ The end-user package runs the production web application in your browser. It inc
 
 ## Supported systems
 
-Windows is currently unsupported. Complete Windows installation, distribution, printing, and scanning are tracked in [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
+Windows printing and flatbed scanning are **experimental**, from a source checkout only, and not yet verified on hardware. Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 | System                    | Requirements                                                                                                                           | Real printers and scanners                            |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |

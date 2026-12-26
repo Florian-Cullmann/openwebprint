@@ -1056,7 +1056,11 @@ function DeviceCard({
                 ? t('Demo-Provider')
                 : device.provider === 'cups'
                   ? t('CUPS / IPP')
-                  : t('SANE')}
+                  : device.provider === 'winspool'
+                    ? 'Windows'
+                    : device.provider === 'wia'
+                      ? 'WIA'
+                      : t('SANE')}
               {device.capabilities?.sides?.some((side) => side !== 'one-sided')
                 ? t(' · Duplex')
                 : ''}

@@ -1,6 +1,7 @@
 # ADR 0001: Cross-platform print and scan backends
 
 - Status: milestone 1 implemented; engine choices for later milestones are **proposed** until the spikes below pass on real hardware.
+- Update: the first Windows backends use the Windows PowerShell built into the OS (spooler and WIA automation) instead of the .NET sidecar below, so users install nothing extra. They are experimental and flatbed only. NAPS2 remains the option for TWAIN, eSCL, feeders and duplex.
 - Related: [upstream issue #14](https://github.com/Florian-Cullmann/openwebprint/issues/14) (Windows support). Its constraints apply: keep the `Provider` interface, no WSL, Docker, Electron or system Node.js, and no unnecessary administrator rights.
 
 ## Context

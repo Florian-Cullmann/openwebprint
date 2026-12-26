@@ -79,7 +79,7 @@ OPENWEBPRINT_VERSION=v0.1.0-beta.4 sh install-openwebprint.sh
 
 Open **http://127.0.0.1:3001**, then choose **Try demo** or **Start setup**. The commands pin the published beta explicitly. See the [installation guide](docs/installation.md) for supported OS versions, hardware prerequisites, updates, backups, logs, and uninstall.
 
-**Windows is currently unsupported**, including installation, printing, and scanning. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14) for progress.
+Windows printing and flatbed scanning are **experimental**, from a source checkout only, and not yet verified on hardware. Windows installers, Docker Desktop, document feeders and duplex scanning are unsupported. Follow [#14](https://github.com/Florian-Cullmann/openwebprint/issues/14).
 
 ### Run from source (development)
 

@@ -209,6 +209,18 @@ export const publicMessages = {
     'Printing and scanning with hardware are not yet supported on this operating system.',
   hardware_backend_unavailable:
     'This device needs a hardware backend that is not available on this system.',
+  windows_scanner_missing:
+    'Windows no longer lists this scanner. Check its power and connection, then retry.',
+  windows_media: 'The printer does not support the selected paper size.',
+  windows_failed:
+    'Windows could not complete the operation. Check that the device is powered on and reachable, then retry.',
+  windows_printer_choice: 'Choose a Windows printer from the discovery results.',
+  windows_scanner_choice: 'Choose a Windows scanner from the discovery results.',
+  windows_status: 'Status is reported by Windows and does not confirm physical connectivity.',
+  windows_unreadable: 'Windows could not read this printer.',
+  windows_left_queue:
+    'The job left the Windows queue. Check the printed pages before printing again.',
+  windows_flatbed_only: 'Only flatbed scanning is supported on Windows for now.',
   recovered_page: 'Acquisition incomplete. Kept {value1} recovered page.',
   recovered_pages: 'Acquisition incomplete. Kept {value1} recovered pages.',
 } as const;

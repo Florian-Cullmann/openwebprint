@@ -7,6 +7,7 @@ export type Command = (
   args: string[],
   timeout?: number,
   signal?: AbortSignal,
+  env?: Record<string, string>,
 ) => Promise<string>;
 export class CommandError extends AppError {
   constructor(
@@ -16,7 +17,7 @@ export class CommandError extends AppError {
     super(502, message);
   }
 }
-export const command: Command = async (executable, args, timeout = 20_000, signal) => {
+export const command: Command = async (executable, args, timeout = 20_000, signal, env) => {
   signal?.throwIfAborted();
   let forceKill: ReturnType<typeof setTimeout> | undefined;
   let abort: (() => void) | undefined;
@@ -27,7 +28,14 @@ export const command: Command = async (executable, args, timeout = 20_000, signa
       timeout,
       maxBuffer: 2 * 1024 * 1024,
       // macOS CUPS only honors LANG when SOFTWARE is set.
-      env: { ...process.env, SOFTWARE: 'openwebprint', LANG: 'C', LC_ALL: 'C', LANGUAGE: 'C' },
+      env: {
+        ...process.env,
+        SOFTWARE: 'openwebprint',
+        LANG: 'C',
+        LC_ALL: 'C',
+        LANGUAGE: 'C',
+        ...env,
+      },
       shell: false,
     });
     if (signal) {

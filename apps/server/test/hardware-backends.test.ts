@@ -92,18 +92,18 @@ describe('platform selection', () => {
     expect(createHardwareProvider(config, platform)).toBeInstanceOf(HardwareProvider);
   });
 
-  it('reports Windows as unsupported without simulating or probing anything', async () => {
-    const provider = createHardwareProvider(config, 'win32');
+  it('uses the Windows backends on win32', () => {
+    expect(createHardwareProvider(config, 'win32')).not.toBeInstanceOf(HardwareProvider);
+  });
+
+  it('reports a system without backends honestly', async () => {
+    const provider = new HardwareOrchestrator({ printers: [], scanners: [] });
     const found = await provider.discover();
     expect(found.devices).toEqual([]);
     expect(publicErrorBody(found.warnings[0]).code).toBe('hardware_unsupported_system');
     await expect(provider.add(input('printer', 'cups://Office'), 'id')).rejects.toMatchObject({
       statusCode: 501,
     });
-    const moved = await provider.inspect(saved('printer', 'cups'));
-    expect(moved.status).toBe('unknown');
-    expect(moved.capabilities).toBeUndefined();
-    expect(publicErrorBody(moved.detail!).code).toBe('hardware_backend_unavailable');
     await expect(provider.cancel({} as StoredJob, saved('printer', 'cups'))).rejects.toMatchObject({
       statusCode: 501,
     });

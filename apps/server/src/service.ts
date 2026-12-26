@@ -40,7 +40,7 @@ const terminal = new Set(['completed', 'canceled', 'failed']);
 const DEVICE_STATUS_TTL = 5000;
 // CUPS queue names and IPP hosts are case-insensitive. SANE IDs and IPP paths are opaque.
 function destinationKey({ kind, address }: DeviceInput) {
-  if (kind === 'printer' && address.startsWith('cups://')) return address.toLowerCase();
+  if (kind === 'printer' && /^(cups|winspool):\/\//.test(address)) return address.toLowerCase();
   if (kind === 'printer' && /^ipps?:\/\//i.test(address) && URL.canParse(address)) {
     const url = new URL(address);
     return `${url.protocol}//${url.hostname.toLowerCase()}:${url.port || '631'}${url.pathname || '/'}`;

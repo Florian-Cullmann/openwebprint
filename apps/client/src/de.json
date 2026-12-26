@@ -705,5 +705,14 @@
   "This destination is already configured or being added.": "Diese Adresse ist bereits eingerichtet oder wird gerade hinzugefügt.",
   "The device is in use. Try again when the operation finishes.": "Das Gerät wird gerade verwendet. Versuche es anschließend erneut.",
   "Printing and scanning with hardware are not yet supported on this operating system.": "Drucken und Scannen mit Hardware werden auf diesem Betriebssystem noch nicht unterstützt.",
-  "This device needs a hardware backend that is not available on this system.": "Dieses Gerät benötigt ein Hardware-Backend, das auf diesem System nicht verfügbar ist."
+  "This device needs a hardware backend that is not available on this system.": "Dieses Gerät benötigt ein Hardware-Backend, das auf diesem System nicht verfügbar ist.",
+  "Windows no longer lists this scanner. Check its power and connection, then retry.": "Windows führt diesen Scanner nicht mehr auf. Stromversorgung und Verbindung prüfen und erneut versuchen.",
+  "The printer does not support the selected paper size.": "Der Drucker unterstützt das gewählte Papierformat nicht.",
+  "Windows could not complete the operation. Check that the device is powered on and reachable, then retry.": "Windows konnte den Vorgang nicht abschließen. Prüfen Sie, ob das Gerät eingeschaltet und erreichbar ist.",
+  "Choose a Windows printer from the discovery results.": "Wählen Sie einen Windows-Drucker aus den Suchergebnissen.",
+  "Choose a Windows scanner from the discovery results.": "Wählen Sie einen Windows-Scanner aus den Suchergebnissen.",
+  "Status is reported by Windows and does not confirm physical connectivity.": "Der Status stammt von Windows und bestätigt keine physische Verbindung.",
+  "Windows could not read this printer.": "Windows konnte diesen Drucker nicht auslesen.",
+  "The job left the Windows queue. Check the printed pages before printing again.": "Der Auftrag hat die Windows-Warteschlange verlassen. Prüfen Sie die Ausdrucke, bevor Sie erneut drucken.",
+  "Only flatbed scanning is supported on Windows for now.": "Unter Windows wird derzeit nur das Scannen über das Flachbett unterstützt."
 }

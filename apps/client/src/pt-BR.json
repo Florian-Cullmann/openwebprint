@@ -692,5 +692,14 @@
   "Download PNG": "Baixar PNG",
   "Download JPEG": "Baixar JPEG",
   "Printing and scanning with hardware are not yet supported on this operating system.": "A impressão e a digitalização com hardware ainda não são compatíveis com este sistema operacional.",
-  "This device needs a hardware backend that is not available on this system.": "Este dispositivo precisa de um backend de hardware que não está disponível neste sistema."
+  "This device needs a hardware backend that is not available on this system.": "Este dispositivo precisa de um backend de hardware que não está disponível neste sistema.",
+  "Windows no longer lists this scanner. Check its power and connection, then retry.": "O Windows não lista mais este scanner. Verifique a alimentação e a conexão e tente novamente.",
+  "The printer does not support the selected paper size.": "A impressora não é compatível com o tamanho de papel selecionado.",
+  "Windows could not complete the operation. Check that the device is powered on and reachable, then retry.": "O Windows não conseguiu concluir a operação. Verifique se o dispositivo está ligado e acessível.",
+  "Choose a Windows printer from the discovery results.": "Escolha uma impressora do Windows nos resultados da busca.",
+  "Choose a Windows scanner from the discovery results.": "Escolha um scanner do Windows nos resultados da busca.",
+  "Status is reported by Windows and does not confirm physical connectivity.": "O status é informado pelo Windows e não confirma a conexão física.",
+  "Windows could not read this printer.": "O Windows não conseguiu ler esta impressora.",
+  "The job left the Windows queue. Check the printed pages before printing again.": "O trabalho saiu da fila do Windows. Confira as páginas impressas antes de imprimir novamente.",
+  "Only flatbed scanning is supported on Windows for now.": "No Windows, por enquanto, apenas a digitalização pela mesa é compatível."
 }

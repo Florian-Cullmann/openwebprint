@@ -1,3 +1,4 @@
+import { checkWindowsHardware } from './providers/windows/diagnostics.js';
 import { publicErrorBody } from '@openwebprint/shared';
 import { checkHardware } from '../../../scripts/install/hardware.mjs';
 import Fastify, { LogController } from 'fastify';
@@ -170,15 +171,23 @@ export async function createApp(
         409,
         'Hardware diagnostics are disabled in demo mode. Start hardware setup first.',
       );
-    hardwareCheck ??= checkHardware({
-      server: config.cupsServer,
-      method: config.installRoot ? 'native' : existsSync('/.dockerenv') ? 'container' : 'source',
-      ...(config.installRoot
-        ? {
-            setupCommand: `'${resolve(config.installRoot, 'openwebprint').replaceAll("'", "'\\''")}' hardware`,
-          }
-        : {}),
-    }).finally(() => {
+    hardwareCheck ??= (
+      process.platform === 'win32'
+        ? checkWindowsHardware()
+        : checkHardware({
+            server: config.cupsServer,
+            method: config.installRoot
+              ? 'native'
+              : existsSync('/.dockerenv')
+                ? 'container'
+                : 'source',
+            ...(config.installRoot
+              ? {
+                  setupCommand: `'${resolve(config.installRoot, 'openwebprint').replaceAll("'", "'\\''")}' hardware`,
+                }
+              : {}),
+          })
+    ).finally(() => {
       hardwareCheck = undefined;
     });
     return hardwareCheck;
